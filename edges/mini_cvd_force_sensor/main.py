@@ -1,0 +1,75 @@
+"""Run both Mini CVD force sensors as one PUDA edge."""
+
+import asyncio
+from contextlib import ExitStack
+from pathlib import Path
+
+from puda import EdgeNatsClient, EdgeRunner
+from pydantic import model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from driver import MiniCvdForceSensorDriver
+from force_sensor_core.config import ForceSensorConfig
+from force_sensor_core.service import ForceSensorService
+
+
+class Config(BaseSettings):
+    model_config = SettingsConfigDict(env_file=Path(__file__).with_name(".env"), extra="ignore")
+
+    machine_id: str
+    nats_servers: str
+    puda_nats_ca: str
+    puda_e2e_key_file: str
+    force_left_port: str
+    force_left_baudrate: int
+    force_left_slave_address: int
+    force_left_timeout: float
+    force_left_scale: float
+    force_right_port: str
+    force_right_baudrate: int
+    force_right_slave_address: int
+    force_right_timeout: float
+    force_right_scale: float
+
+    @model_validator(mode="after")
+    def validate_ports(self) -> "Config":
+        left = self.force_left_port.strip()
+        right = self.force_right_port.strip()
+        if not left or not right or left.casefold() == right.casefold():
+            raise ValueError("FORCE_LEFT_PORT and FORCE_RIGHT_PORT must be distinct and nonempty")
+        return self
+
+
+async def run() -> None:
+    config = Config()
+    left = ForceSensorService(ForceSensorConfig(
+        port=config.force_left_port.strip(),
+        baudrate=config.force_left_baudrate,
+        slave_address=config.force_left_slave_address,
+        timeout=config.force_left_timeout,
+        force_scale=config.force_left_scale,
+    ))
+    right = ForceSensorService(ForceSensorConfig(
+        port=config.force_right_port.strip(),
+        baudrate=config.force_right_baudrate,
+        slave_address=config.force_right_slave_address,
+        timeout=config.force_right_timeout,
+        force_scale=config.force_right_scale,
+    ))
+    client = EdgeNatsClient(
+        servers=[url.strip() for url in config.nats_servers.split(",") if url.strip()],
+        machine_id=config.machine_id,
+        ca_file=config.puda_nats_ca,
+        e2e_key_file=config.puda_e2e_key_file,
+    )
+    runner = EdgeRunner(nats_client=client, machine_driver=MiniCvdForceSensorDriver(left, right))
+    with ExitStack() as sessions:
+        for sensor in (left, right):
+            sessions.callback(sensor.disconnect)
+            sensor.connect()
+        await runner.connect()
+        await runner.run()
+
+
+if __name__ == "__main__":
+    asyncio.run(run())

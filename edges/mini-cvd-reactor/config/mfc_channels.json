@@ -1,0 +1,7 @@
+{
+  "channels": [
+    { "channelName": "mfc1", "address": 7, "gasType": "H2", "fullScaleSccm": 20 },
+    { "channelName": "mfc2", "address": 8, "gasType": "Ar", "fullScaleSccm": 200 },
+    { "channelName": "mfc3", "address": 9, "gasType": "N2", "fullScaleSccm": 200 }
+  ]
+}

@@ -1,0 +1,62 @@
+# Mini CVD reactor PUDA edge
+
+This edge replaces both the reactor SiLA proxy and the former local C# REST
+hardware service. The Python process owns the hardware directly:
+
+- AIBUS temperature controllers on COM6 at 9600 baud.
+- MFCs and the upstream Modbus RTU solenoid controller on COM5 at 9600 baud.
+
+No SiLA, gRPC, HTTP helper process, or C# runtime is required.
+
+## Files
+
+| File | Responsibility |
+| --- | --- |
+| main.py | Environment loading, direct driver construction, NATS, and edge lifecycle. |
+| driver.py | PUDA commands, state, telemetry, safety gates, and coordination of both serial buses. |
+| reactor_core/aibus.py | AIBUS frames, checksums, signed response decoding, and COM6 I/O. |
+| reactor_core/mfc.py | MFC ASCII commands, flow conversion, Modbus solenoids, CRC, and COM5 I/O. |
+| reactor_core/temperature.py | Zone scale discovery, temperature programs, cooldown, heat state, and registers. |
+| config/mfc_channels.json | MFC address, gas, and configured full scale. |
+| config/reactor_zones.json | Zone name, AIBUS address, and fallback scale. |
+
+## Setup
+
+Copy the environment template and verify both ports:
+
+~~~powershell
+Copy-Item .env.example .env
+uv sync --locked
+uv run pytest -q
+uv run python main.py
+~~~
+
+The edge must be the only process using COM5 and COM6. Stop the former SiLA and
+C# services before starting it.
+
+At startup the edge:
+
+1. Opens COM6 and reads each temperature controller's AIBUS dPt scaling.
+2. Opens COM5 and switches every MFC to digital RS-485 control.
+3. Reads each MFC's device full scale, falling back to the configured value only
+   when the RFS query fails.
+4. Connects to NATS only after direct controller initialization succeeds.
+
+## Safety
+
+- Temperature programs default to a 1050 C stable working limit.
+- The 1050-1100 C range requires
+  REACTOR_ALLOW_UNSTABLE_TEMPERATURE=true.
+- Temperatures above 1100 C are always rejected.
+- Raw register writes are disabled unless
+  REACTOR_ALLOW_RAW_REGISTER_WRITE=true.
+- Positive MFC setpoints below 2% of device full scale are rejected.
+- Solenoid writes require the exact eight-byte Modbus FC05 echo.
+- Temperature-program partial writes issue a stop command.
+- Emergency stop attempts to stop both temperature zones and close all three
+  upstream gas solenoids.
+
+Heating, gas flow, forced valve opening, unstable-range operation, and raw
+register writes remain explicit PUDA commands with safety metadata. Source-only
+tests do not prove hardware readiness.
+

@@ -1,0 +1,13 @@
+[project]
+name = "puda-dobot-mg400-edge"
+version = "0.1.0"
+description = "PUDA edge for the Dobot MG400"
+requires-python = ">=3.14"
+dependencies = ["puda>=0.0.21", "pydantic-settings>=2.12.0", "numpy>=2.0"]
+
+[dependency-groups]
+dev = ["pytest>=8.0"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

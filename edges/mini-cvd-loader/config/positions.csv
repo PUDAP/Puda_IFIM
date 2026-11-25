@@ -1,0 +1,9 @@
+Slot,Axis,Value
+Home,X,0
+CVD,X,316
+Powder,X,100
+Home,Z,0
+Liquid,Z,0
+CVD,Z,-157.5
+Home,Y,0
+Powder,Y,-30

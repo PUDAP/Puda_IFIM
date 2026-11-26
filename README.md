@@ -34,7 +34,7 @@ call graph and a file-by-file explanation of every machine's hardware core.
 
 | Shared service host | Service | Endpoint |
 | --- | --- | --- |
-| `ifim-linux` | [Single-node NATS and JetStream](services/nats/single-node/) | `nats://127.0.0.1:4222` (local to this host) |
+| `ifim-linux` | [Single-node NATS and JetStream](services/nats/single-node/) | `nats://127.0.0.1:4222` locally, `nats://192.109.209.111:4222` from PC 102 |
 
 ## Repository layout
 

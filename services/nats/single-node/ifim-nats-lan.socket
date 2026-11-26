@@ -1,0 +1,10 @@
+[Unit]
+Description=IFIM NATS listener for the dispenser LAN
+
+[Socket]
+ListenStream=192.109.209.111:4222
+FreeBind=yes
+Accept=yes
+
+[Install]
+WantedBy=sockets.target

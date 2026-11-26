@@ -1,0 +1,12 @@
+[Unit]
+Description=IFIM NATS LAN connection
+Requires=ifim-nats.service
+After=ifim-nats.service
+
+[Service]
+# Allow the dispenser PC and connections from this host's own LAN address.
+ExecCondition=/bin/sh -c 'case "$$REMOTE_ADDR" in 192.109.209.102|192.109.209.111) exit 0;; *) exit 1;; esac'
+ExecStart=/usr/bin/nc -n -N 127.0.0.1 4222
+StandardInput=socket
+StandardOutput=inherit
+StandardError=journal

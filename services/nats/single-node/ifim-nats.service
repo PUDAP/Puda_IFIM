@@ -1,0 +1,18 @@
+[Unit]
+Description=IFIM local NATS server
+
+[Service]
+Type=exec
+Environment=SERVER_NAME=ifim-nats
+Environment=NATS_LISTEN=127.0.0.1:4222
+Environment=NATS_MONITOR_LISTEN=127.0.0.1:8222
+Environment=NATS_MQTT_LISTEN=127.0.0.1:1883
+Environment=NATS_ADVERTISE=127.0.0.1:4222
+Environment=NATS_STORE_DIR=%S/ifim-nats/jetstream
+StateDirectory=ifim-nats
+StateDirectoryMode=0700
+ExecStart=%h/.local/lib/ifim-nats/nats-server -c %h/workspace/Puda_IFIM/services/nats/single-node/nats.conf
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

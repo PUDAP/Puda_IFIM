@@ -1,0 +1,26 @@
+services:
+  nats:
+    image: nats:2.15.3
+    restart: unless-stopped
+    ulimits:
+      nofile:
+        soft: 524288
+        hard: 524288
+    ports:
+      - "${HOST_IP:-127.0.0.1}:${EXTERNAL_PORT:-4222}:4222"
+      - "${HOST_IP:-127.0.0.1}:8222:8222"
+      - "${HOST_IP:-127.0.0.1}:1883:1883"
+    volumes:
+      - nats:/data
+      - ./nats.conf:/etc/nats/nats.conf:ro
+    environment:
+      SERVER_NAME: ifim-nats
+      NATS_LISTEN: "0.0.0.0:4222"
+      NATS_MONITOR_LISTEN: "0.0.0.0:8222"
+      NATS_MQTT_LISTEN: "0.0.0.0:1883"
+      NATS_ADVERTISE: "${HOST_IP:-127.0.0.1}:${EXTERNAL_PORT:-4222}"
+      NATS_STORE_DIR: /data/jetstream
+    command: ["-c", "/etc/nats/nats.conf"]
+
+volumes:
+  nats:

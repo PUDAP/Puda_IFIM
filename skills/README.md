@@ -1,10 +1,9 @@
 # Deployment skills
 
-Store IFIM-specific machine and workflow skills under
-`skills/<skill-name>/`. Each skill folder should contain its `SKILL.md` and any
-required references, scripts, or assets.
+The IFIM machine skill starts at `skills/machines/SKILL.md`. Individual
+machine references live under `skills/machines/references/`.
 
-Install or refresh the repository skills from the deployment checkout:
+Install or refresh the machine skills from the deployment checkout.
 
 ```bash
 puda skills install /path/to/Puda_IFIM/skills

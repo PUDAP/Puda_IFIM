@@ -1,0 +1,36 @@
+---
+name: photoluminescence-machine
+description: Inspect the instrument and diagnose device connectivity and vendor SDK errors.
+---
+
+# Photoluminescence Machine
+
+Use this reference for `machine_id: "photoluminescence"`.
+
+## Required resources
+
+1. Run `puda machine commands photoluminescence` to inspect the live signatures, docstrings, and safety metadata.
+2. Use the configured PUDA connection and confirm required inputs from the user or deployed configuration.
+
+## Capabilities
+
+- `stage_info`, `spectrometer_info`, and `camera_info` provide hardware diagnostics.
+- The `devices` stream reports the XY/Z stages, AvaSpec spectrometer, and Thorlabs camera.
+- Machine state records whether the LED, shutter, and LAC handles have been opened.
+
+## Status and command example
+
+PC 101 hosts the instrument. The 10-second `devices` stream includes per-device errors such as missing Kinesis assemblies, AvaSpec DLLs, or the Thorlabs TSI SDK.
+
+```json
+{
+  "machine_id": "photoluminescence",
+  "name": "camera_info",
+  "params": {}
+}
+```
+
+## Rules and restrictions
+
+- Prefer published telemetry for status. An unopened LED, shutter, or LAC handle does not establish a hardware fault. Check initialization side effects and live safety metadata before generating commands that open or operate hardware.
+- Compare telemetry timestamps with stored state. Report stale or missing data with its source.

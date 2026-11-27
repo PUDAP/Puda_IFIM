@@ -2,6 +2,8 @@
 
 import asyncio
 import logging
+import subprocess
+import sys
 from pathlib import Path
 
 from puda import EdgeNatsClient, EdgeRunner
@@ -69,4 +71,7 @@ async def run() -> None:
 
 
 if __name__ == "__main__":
+    if sys.platform == "win32" and not sys.flags.utf8_mode:
+        # PUDA reads UTF-8 Tailscale JSON using Python's default encoding.
+        raise SystemExit(subprocess.call([sys.executable, "-X", "utf8", *sys.argv]))
     asyncio.run(run())

@@ -50,32 +50,20 @@ class DispenserService:
         return self._transport.is_connected
 
     def is_reachable(self) -> bool:
-        """Best-effort check that the dispenser can be reached.
-
-        Because the server holds no persistent connection between commands
-        (each command opens and closes the port on demand), a static
-        "is the handle open" flag is meaningless -- it is almost always
-        ``False`` while the device is idle. This performs a lightweight probe
-        instead:
-
-        * If an operation currently holds the lock, the device is in use and
-          therefore reachable -> ``True``.
-        * Otherwise, briefly open and close the serial port. Success means the
-          device is present and reachable; a connection failure means it is
-          not.
-        """
+        """Check the active connection or briefly probe an idle port."""
         acquired = self._lock.acquire(blocking=False)
         if not acquired:
             # Another operation owns the port, so the device is reachable.
             return True
         try:
+            if self.is_connected:
+                return True
             self._transport.connect()
+            self._transport.disconnect()
             return True
         except DispenserConnectionError:
             return False
         finally:
-            if self._transport.is_connected:
-                self._transport.disconnect()
             self._lock.release()
 
     def connect(self) -> None:
@@ -92,24 +80,20 @@ class DispenserService:
 
     @contextmanager
     def session(self) -> Iterator[None]:
-        """Own the full connect -> operate -> disconnect lifecycle for one task.
-
-        The connection is opened for the duration of the operation and closed
-        immediately afterwards. Exclusivity is enforced with a non-blocking
-        lock: if another operation is already in progress, this raises
-        :class:`DispenserBusyError` right away instead of waiting.
-        """
+        """Open the port on first use and keep it open between exclusive operations."""
         acquired = self._lock.acquire(blocking=False)
         if not acquired:
             raise DispenserBusyError(
                 "Another operation is already in progress on this dispenser."
             )
         try:
-            self.connect()
+            if not self.is_connected:
+                self.connect()
             yield
+        except OSError:
+            self.disconnect()
+            raise
         finally:
-            if self.is_connected:
-                self.disconnect()
             self._lock.release()
 
     def _require_connection(self) -> None:

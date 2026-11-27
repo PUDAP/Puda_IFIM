@@ -1,6 +1,9 @@
 """Run both Mini CVD force sensors as one PUDA edge."""
 
 import asyncio
+import logging
+import subprocess
+import sys
 from contextlib import ExitStack
 from pathlib import Path
 
@@ -11,6 +14,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from driver import MiniCvdForceSensorDriver
 from force_sensor_core.config import ForceSensorConfig
 from force_sensor_core.service import ForceSensorService
+
+logger = logging.getLogger(__name__)
 
 
 class Config(BaseSettings):
@@ -68,8 +73,13 @@ async def run() -> None:
             sessions.callback(sensor.disconnect)
             sensor.connect()
         await runner.connect()
+        logger.info("Mini CVD force sensor edge ready as %s", config.machine_id)
         await runner.run()
 
 
 if __name__ == "__main__":
+    if sys.platform == "win32" and not sys.flags.utf8_mode:
+        # PUDA reads UTF-8 Tailscale JSON using Python's default encoding.
+        raise SystemExit(subprocess.call([sys.executable, "-X", "utf8", *sys.argv]))
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     asyncio.run(run())

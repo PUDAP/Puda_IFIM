@@ -55,12 +55,18 @@ class DispenserTransport:
 
     @property
     def is_connected(self) -> bool:
-        return self._serial is not None and self._serial.is_open
+        return (
+            self._serial is not None
+            and self._serial.is_open
+            and self._reader_thread is not None
+            and self._reader_thread.is_alive()
+        )
 
     def connect(self) -> None:
         """Open the serial connection."""
         if self.is_connected:
             return
+        self.disconnect()
         try:
             # Omit port= so the constructor does not auto-open; set DTR/RTS
             # while the handle is still closed so MCU-based dispensers that
@@ -89,7 +95,7 @@ class DispenserTransport:
                 self._timeout,
             )
         except (serial.SerialException, ValueError, OSError) as exc:
-            self._serial = None
+            self.disconnect()
             raise DispenserConnectionError(
                 f"Failed to open dispenser serial port {self._port}: {exc}"
             ) from exc

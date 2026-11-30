@@ -1,9 +1,10 @@
 # Deployment skills
 
-The IFIM machine skill starts at `skills/machines/SKILL.md`. Individual
-machine references live under `skills/machines/references/`.
+The [machine skill](machines/SKILL.md) describes individual PUDA edges.
+The [workflow skill](workflows/SKILL.md) describes how to coordinate them for
+sample preparation, reactor processing, and photoluminescence measurement.
 
-Install or refresh the machine skills from the deployment checkout.
+Install or refresh both skills from the deployment checkout.
 
 ```bash
 puda skills install /path/to/Puda_IFIM/skills

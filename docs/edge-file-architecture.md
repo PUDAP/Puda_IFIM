@@ -7,7 +7,7 @@ architecture.
 ## Common call path
 
 ~~~text
-PUDA client -> NATS -> PUDA EdgeRunner -> driver.py -> hardware core
+PUDA client -> NATS -> PUDA EdgeRunner -> driver.py -> device driver
             -> serial, TCP, USB, or vendor SDK -> controller
 ~~~
 
@@ -16,8 +16,8 @@ PUDA client -> NATS -> PUDA EdgeRunner -> driver.py -> hardware core
   commands to the driver instance.
 - **driver.py** is the public PUDA boundary for commands, safety metadata,
   machine state, telemetry, validation, and session interlocks.
-- A core package or device module owns protocol and hardware behavior without
-  depending on PUDA or NATS.
+- A local core package, shared dependency, or vendor SDK handles the device
+  protocol. The PUDA edge owns machine-specific settings and command routing.
 - **config/** contains deployment mappings and taught positions requiring
   physical revalidation after fixture changes.
 
@@ -25,7 +25,8 @@ PUDA client -> NATS -> PUDA EdgeRunner -> driver.py -> hardware core
 
 | File | Responsibility |
 | --- | --- |
-| .env.example | Safe NATS and machine-address template; the real .env is untracked. |
+| .env.example | Template for NATS and machine settings. The local `.env` is ignored by Git. |
+| <machine-id>.bat | Native Windows launcher that starts the edge from its own folder. |
 | main.py | Configuration, NATS connection, and process lifecycle. |
 | driver.py | PUDA-facing API, safety, telemetry, and device orchestration. |
 | pyproject.toml | Python version and dependency declarations. |
@@ -50,7 +51,8 @@ driver.py -> dispenser_core/service.py
 | dispenser_core/transport.py | Five-byte framing, checksum, receive queue, serial timeouts, and parsing. |
 | tests/test_driver.py | Driver validation and delegation using a fake service. |
 
-Only the driver imports PUDA. The core remains reusable serial-device code.
+The service opens COM10 on first use and keeps it open across normal polls and
+commands. Shutdown closes the port.
 
 ## Mini CVD loader
 
@@ -127,25 +129,33 @@ sessions on shutdown or when startup fails partway through.
 ## Mini CVD Qubot
 
 ~~~text
-driver.py +-> qubot_lib.py -> COM4 -> GRBL
-          +-> pipette_core/service.py -> pipette_core/transport.py -> COM8
+driver.py +-> qubot.gantry.GrblHALController -> COM4 -> GRBL
+          +-> qubot.end_effector.satorius.SatoriusController -> COM8 -> Sartorius rLine
+          +-> labware/labware.py -> qubot.labware.Deck -> local rack definitions
 ~~~
 
 | File | Responsibility |
 | --- | --- |
-| main.py | Loads Qubot and pipette settings from `.env`, opens the connections, and starts the PUDA runner. |
-| driver.py | Exposes motion and pipette commands, tracks homing and pipette zero state, and closes both connections. |
-| qubot_lib.py | Reader queues, alarms, status, limits, motion, jogging, settings, overrides, waits, and positions. |
-| pipette_core/config.py | Holds the rLine serial settings and device timing. |
-| pipette_core/service.py | Opens the pipette connection and implements status, zeroing, and piston commands. |
-| pipette_core/transport.py | Encodes rLine frames and handles serial replies and checksums. |
-| pipette_core/exceptions.py | Defines rLine connection and protocol errors. |
-| config/positions.csv | Named Qubot coordinates. |
-| tests/test_positions.py | Validates taught-position data. |
+| main.py | Loads Qubot and pipette settings from `.env`, constructs the driver, and starts the PUDA runner. |
+| driver.py | Owns both hardware connections, declares the measured GRBL frame, validates firmware and settings, and exposes PUDA commands and telemetry. |
+| pyproject.toml and uv.lock | Pin and resolve `qubot-drivers==0.1.2` from PyPI. |
+| config/labware-layout.json | Calibrated rack origins, deck slots, and fixed machine-coordinate waypoints. |
+| labware/labware.py | Loads definitions by name through the shared deck, adds calibrated origins to well offsets, and validates the resolved coordinates. |
+| labware/mini_cvd_tiprack.json and labware/mini_cvd_vialrack.json | Rack-relative XYZ offsets for taught wells. |
+| config/positions.csv | Original 57 taught positions. Also supported as a legacy `POSITIONS_FILE` input. |
+| tests/test_positions.py | Checks that the JSON layout resolves to all 57 original coordinates. |
+| tests/test_pipette.py | Checks controller wiring, labware queries, motion validation, and the pipette initialization gate using mocks. |
 
-The Qubot driver requires confirmation for pipette zeroing and liquid handling.
-Aspiration and dispensing require successful zeroing in the current edge
-session.
+Startup reads the gantry firmware and configuration, applies the measured
+X/Y/Z limits in software, and verifies the pipette resolution for
+`RLineModel.UL_5_200`. Gantry motion requires explicit homing. Aspiration
+and dispensing require confirmation and successful pipette zeroing in the
+current edge session. The `estop` command feed-holds the gantry only.
+
+`Z_ORIGIN` and `TIP_LENGTH` are recorded in `driver.py`. The current 97 mm
+value is unverified and is not applied to labware positions or motion. The
+legacy SiLA XML provides piston step positions and gives no physical tip
+length.
 
 ## Dobot MG400
 
@@ -224,7 +234,9 @@ SDK to be available.
 - Add PUDA commands and safety metadata in **driver.py**.
 - Change NATS and process configuration in **main.py**.
 - Change bytes, frames, parsing, and retries in the relevant core or transport.
-- Change taught coordinates only in the matching CSV with alignment evidence.
+- Change taught coordinates in the edge's active calibrated layout or CSV after
+  checking fixture alignment. For the Qubot, rack origins and fixed waypoints
+  belong in the layout file, and well offsets belong in the labware definitions.
 - Keep reactor zone/channel mappings in the shared JSON files.
 - Do not add SiLA imports, generated gRPC code, or a second controller owner.
 

@@ -1,0 +1,45 @@
+{
+  "slots": {
+    "Tiprack": {
+      "deck_slot": "A1",
+      "labware": "mini_cvd_tiprack",
+      "origin": {
+        "x": 29.0,
+        "y": -53.0,
+        "z": -116.0
+      }
+    },
+    "Vialrack": {
+      "deck_slot": "A2",
+      "labware": "mini_cvd_vialrack",
+      "origin": {
+        "x": 43.0,
+        "y": -173.0,
+        "z": -100.0
+      }
+    }
+  },
+  "waypoints": {
+    "Tiprack": {
+      "A1E": {
+        "x": 29.0,
+        "y": -53.0,
+        "z": -100.0
+      }
+    },
+    "CVD": {
+      "A1": {
+        "x": 175.0,
+        "y": -190.0,
+        "z": -23.0
+      }
+    },
+    "Home": {
+      "A1": {
+        "x": 3.0,
+        "y": -3.0,
+        "z": -3.0
+      }
+    }
+  }
+}

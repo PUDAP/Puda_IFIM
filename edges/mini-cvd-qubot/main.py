@@ -10,8 +10,6 @@ from puda import EdgeNatsClient, EdgeRunner
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from driver import MiniCvdQubotDriver
-from pipette_core.config import PipetteConfig
-from pipette_core.service import PipetteService
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logger = logging.getLogger(__name__)
@@ -40,23 +38,18 @@ class Config(BaseSettings):
 
 async def run() -> None:
     config = Config()
-    pipette_port = config.pipette_port.strip()
-    if pipette_port and pipette_port.casefold() == config.qubot_port.strip().casefold():
-        raise ValueError("QUBOT_PORT and PIPETTE_PORT must be distinct")
-    pipette = PipetteService(PipetteConfig(
-        port=pipette_port,
-        baudrate=config.pipette_baudrate,
-        address=config.pipette_address,
-        enable_lrc=config.pipette_enable_lrc,
-        timeout=config.pipette_timeout,
-    )) if pipette_port else None
     driver = MiniCvdQubotDriver(
-        config.qubot_port, config.qubot_baudrate, config.positions_file,
-        config.allow_raw_gcode, pipette=pipette,
+        config.qubot_port,
+        config.qubot_baudrate,
+        config.positions_file,
+        config.allow_raw_gcode,
+        pipette_port=config.pipette_port,
+        pipette_baudrate=config.pipette_baudrate,
+        pipette_address=config.pipette_address,
+        pipette_enable_lrc=config.pipette_enable_lrc,
+        pipette_timeout=config.pipette_timeout,
     )
     try:
-        if pipette is not None:
-            pipette.connect()
         client = EdgeNatsClient(servers=config.nats_server_list, machine_id=config.machine_id, ca_file=config.puda_nats_ca, e2e_key_file=config.puda_e2e_key_file)
         runner = EdgeRunner(nats_client=client, machine_driver=driver)
         await runner.connect()

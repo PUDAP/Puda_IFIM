@@ -1,49 +1,101 @@
-from unittest.mock import Mock
+﻿from unittest.mock import Mock
 
 import pytest
 
-from driver import MiniCvdQubotDriver
+import driver as edge
+from driver import MiniCvdQubotDriver, MiniCvdGantry
 from main import Config
-from pipette_core.config import PipetteConfig
-from pipette_core.service import PipetteService
+from qubot.end_effector import RLineModel
+from qubot.end_effector.rline import RLINE_SPECS
 
 
-def test_connect_opens_configured_port_without_zeroing():
-    settings = Config(_env_file=".env.example")
-    service = PipetteService(PipetteConfig(port=settings.pipette_port))
-    service._transport = Mock(is_connected=False)
-    service.initialize_zero = Mock()
-
-    assert settings.qubot_port == "COM4"
-    assert settings.pipette_port == "COM8"
-    service.connect()
-    service._transport.connect.assert_called_once()
-    service.initialize_zero.assert_not_called()
-    service._transport.send_command.assert_not_called()
-
-
-def test_qubot_owns_pipette_commands_and_releases_both_ports():
-    device = Mock()
+@pytest.fixture
+def controllers(monkeypatch):
+    gantry = Mock(is_connected=True)
+    gantry.get_info.return_value = edge.FRAME.expected_identity
+    settings = "\n".join(f"${key}={value}" for key, value in edge.FRAME.required_settings.items())
+    gantry.execute.side_effect = lambda line, **_: {
+        "$$": f"{settings}\nok",
+        "?": "<Idle|MPos:0.000,0.000,0.000|FS:0,0>",
+    }.get(line, "ok")
     pipette = Mock(is_connected=True)
-    pipette.get_status_info.return_value = (0, "ready", True)
-    pipette.get_errors.return_value = 0
+    pipette.spec = RLINE_SPECS[RLineModel.UL_5_200]
+    pipette.execute.side_effect = lambda line, **_: {
+        "DR": "1dr500", "DS": "1ds0", "DE": "1de0",
+    }.get(line, "1ok")
     pipette.get_position.return_value = 4
-    driver = MiniCvdQubotDriver("COM4", device=device, pipette=pipette)
+    pipette.get_model.return_value = "BRL200-1L"
+    monkeypatch.setattr(edge, "MiniCvdGantry", Mock(return_value=gantry))
+    monkeypatch.setattr(edge, "SatoriusController", Mock(return_value=pipette))
+    return gantry, pipette
+
+
+def test_startup_uses_ifim_frame_and_pipette_without_homing(controllers):
+    gantry, pipette = controllers
+    settings = Config(_env_file=".env.example")
+    driver = MiniCvdQubotDriver(settings.qubot_port, pipette_port=settings.pipette_port)
+
+    edge.MiniCvdGantry.assert_called_once_with(port_name="COM4", baudrate=115200, timeout=5)
+    edge.SatoriusController.assert_called_once_with(
+        port_name="COM8", baudrate=9600, timeout=1.0, model=RLineModel.UL_5_200,
+    )
+    gantry.set_axis_limits.assert_any_call("Z", -125.0, 0.0)
+    assert [call.args[0] for call in gantry.execute.call_args_list] == ["$$"]
+    pipette.execute.assert_called_once_with("DR")
+    assert not driver.snapshot()["homed"]
+    assert not driver.snapshot()["pipette_initialized"]
+    assert driver.get_labware_position("Tiprack", "A1E") == {"x": 29.0, "y": -53.0, "z": -100.0}
+    assert driver.get_deck()["A1"] == "mini_cvd_tiprack"
+    assert driver.get_deck()["A2"] == "mini_cvd_vialrack"
+    assert {"mini_cvd_tiprack", "mini_cvd_vialrack"} <= driver.list_labware().keys()
+    assert driver.get_position() == {"x": 0.0, "y": 0.0, "z": 0.0}
+
+
+def test_qubot_owns_pipette_commands_and_releases_both_ports(controllers):
+    gantry, pipette = controllers
+    driver = MiniCvdQubotDriver("COM4", pipette_port="COM8")
 
     assert driver.pipette_status()["position"] == 4
     with pytest.raises(RuntimeError, match="pipette_initialize_zero"):
         driver.pipette_aspirate_steps(5)
-    pipette.aspirate_steps.assert_not_called()
 
     driver.pipette_initialize_zero()
+    with pytest.raises(ValueError, match="capacity"):
+        driver.pipette_aspirate_steps(401)
     driver.pipette_aspirate_steps(5)
     driver.pipette_dispense_steps(5)
-    pipette.initialize_zero.assert_called_once()
-    pipette.aspirate_steps.assert_called_once_with(5)
-    pipette.dispense_steps.assert_called_once_with(5)
+    pipette.execute.assert_any_call("RZ", value=None)
+    pipette.execute.assert_any_call("RI", value="5")
+    pipette.execute.assert_any_call("RO", value="5")
     assert driver.snapshot()["pipette_initialized"]
 
     driver.shutdown()
     assert not driver.snapshot()["pipette_initialized"]
     pipette.disconnect.assert_called_once()
-    device.close.assert_called_once()
+    gantry.disconnect.assert_called_once()
+
+
+def test_motion_requires_home_and_enforces_measured_frame(controllers):
+    gantry, _ = controllers
+    driver = MiniCvdQubotDriver("COM4")
+    with pytest.raises(RuntimeError, match="not been homed"):
+        driver.move_rapid(z=-116)
+    driver.home()
+    with pytest.raises(ValueError, match="outside"):
+        driver.move_rapid(z=-126)
+    driver.move_rapid(z=-116)
+    gantry.execute.assert_any_call("G90 G21 G53 G0 Z-116.000000000", timeout=30.0)
+    driver.move_relative(z=-5)
+    gantry.execute.assert_any_call("G91 G21 G0 Z-5.000000000", timeout=30.0)
+    driver.move_absolute(x=10)
+    gantry.execute.assert_any_call("G90 G21 G53 G0 X10.000000000", timeout=30.0)
+    assert driver.estop()
+    gantry.halt.assert_called_once()
+
+
+def test_realtime_jog_cancel_uses_exact_binary_byte():
+    gantry = MiniCvdGantry()
+    gantry._serial = Mock(is_open=True)
+    gantry.send_realtime(b"\x85")
+    gantry._serial.write.assert_called_once_with(b"\x85")
+    assert gantry._build_command("?") == "?"

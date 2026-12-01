@@ -109,7 +109,7 @@ class DispenserService:
 
         The device must be re-triggered with the count reduced by one after
         each step (N, N-1, ..., 1). Intermediate steps (remaining > 1) return
-        only an ACK and physically dose once; cycle-complete ``0xF9`` is
+        only an ACK. Cycle-complete ``0xF9`` is
         emitted only after the final remaining=1 command.
 
         Frame exchange:
@@ -124,9 +124,8 @@ class DispenserService:
 
         Args:
             cycles: Number of dosing cycles (1-99).
-            on_cycle_complete: Optional callback invoked after each cycle with
-                the number of cycles completed so far (1-based). Enables progress
-                reporting for callers such as the SiLA observable command.
+            on_cycle_complete: Optional callback with the number of cycles
+                confirmed by cycle-completion feedback.
         """
         self._require_connection()
         if not 0x01 <= cycles <= 0x63:
@@ -142,10 +141,9 @@ class DispenserService:
             else:
                 self._expect_ack_skipping_f9(cmd, Command.DOSE)
                 time.sleep(self._config.dose_inter_cycle_s)
-            done = cycles - remaining + 1
-            logger.info("Dose cycle %d/%d completed", done, cycles)
-            if on_cycle_complete is not None:
-                on_cycle_complete(done)
+        logger.info("Received one cycle-completion signal for %d requested cycles", cycles)
+        if on_cycle_complete is not None:
+            on_cycle_complete(1)
 
     def dose_once(self) -> None:
         """Run a single final dose cycle via :meth:`dose`.

@@ -37,7 +37,7 @@ class MiniCvdDispenserDriver:
         confirm=True,
     )
     def dose(self, cycles: int) -> dict:
-        """Dose 1 to 99 powder cycles and wait for completion."""
+        """Request 1 to 99 powder cycles and report controller-confirmed completions."""
         if not 1 <= cycles <= 99:
             raise ValueError("cycles must be between 1 and 99")
         with self._lock, self._service.session():
@@ -53,8 +53,9 @@ class MiniCvdDispenserDriver:
             except Exception:
                 self._dose_progress = {**self._dose_progress, "state": "failed"}
                 raise
-            self._dose_progress = {"state": "completed", "requested_cycles": cycles, "completed_cycles": cycles}
-        return {"completed_cycles": cycles, "progress": completed}
+            state = "completed" if len(completed) == cycles else "unverified"
+            self._dose_progress = {**self._dose_progress, "state": state}
+            return {**self._dose_progress, "progress": completed}
 
     @tlm_stream(interval=0.5, name="dose_progress")
     def dose_progress_stream(self) -> dict:

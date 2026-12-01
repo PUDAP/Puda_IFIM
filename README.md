@@ -145,9 +145,12 @@ Each [edge README](edges/README.md) documents its commands and hardware safety
 behavior.
 
 For existing workflows, send `pipette_*` commands to `mini-cvd-qubot`.
+Configure both the loader and force-sensor `.env` files, then start
+`edges\mini-cvd-loader\mini-cvd-loader.bat` once for both machine IDs.
 Send force reads to `mini_cvd_force_sensor` using `read_force` with
-`side="LEFT"` or `side="RIGHT"`. The loader no longer exposes
-`move_until_force`.
+`side="LEFT"` or `side="RIGHT"`. The loader's `move_until_force` uses
+the matching local sensor in the same process. Reserve the standalone
+force-sensor launcher for sensor-only operation.
 
 ## Startup order
 

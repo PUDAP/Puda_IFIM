@@ -19,6 +19,7 @@ class MiniCvdDispenserDriver:
         )
         self._lock = threading.RLock()
         self._last_status: dict = {}
+        self._dose_progress = {"state": "idle", "requested_cycles": 0, "completed_cycles": 0}
 
     @machine_state
     def snapshot(self) -> dict:
@@ -41,8 +42,24 @@ class MiniCvdDispenserDriver:
             raise ValueError("cycles must be between 1 and 99")
         with self._lock, self._service.session():
             completed: list[int] = []
-            self._service.dose(cycles, on_progress=completed.append)
+            self._dose_progress = {"state": "running", "requested_cycles": cycles, "completed_cycles": 0}
+
+            def record_progress(cycle: int) -> None:
+                completed.append(cycle)
+                self._dose_progress = {**self._dose_progress, "completed_cycles": cycle}
+
+            try:
+                self._service.dose(cycles, record_progress)
+            except Exception:
+                self._dose_progress = {**self._dose_progress, "state": "failed"}
+                raise
+            self._dose_progress = {"state": "completed", "requested_cycles": cycles, "completed_cycles": cycles}
         return {"completed_cycles": cycles, "progress": completed}
+
+    @tlm_stream(interval=0.5, name="dose_progress")
+    def dose_progress_stream(self) -> dict:
+        """Publish the latest dose progress without waiting for the serial session."""
+        return dict(self._dose_progress)
 
     @command
     @safety(
@@ -86,20 +103,39 @@ class MiniCvdDispenserDriver:
         return True
 
     @command
-    def get_status(self) -> dict:
-        """Read dispenser configuration, firmware, and cumulative cycle count."""
+    def get_status1(self) -> dict:
+        """Read the dispenser configuration."""
         with self._lock, self._service.session():
-            status1 = self._service.query_status1()
-            status2 = self._service.query_status2()
-        self._last_status = {
+            return self._read_status1()
+
+    def _read_status1(self) -> dict:
+        status1 = self._service.query_status1()
+        return {
             "pause_time_seconds": status1.pause_time,
             "vibration_level": status1.vibration_level,
             "vibration_time_seconds": status1.vibration_time,
+        }
+
+    @command
+    def get_status2(self) -> dict:
+        """Read the product, firmware, and cumulative cycle count."""
+        with self._lock, self._service.session():
+            return self._read_status2()
+
+    def _read_status2(self) -> dict:
+        status2 = self._service.query_status2()
+        return {
             "product_type": status2.product_type,
             "firmware_version": status2.firmware_version,
             "cycle_count": status2.cycle_number,
         }
-        return self._last_status
+
+    @command
+    def get_status(self) -> dict:
+        """Read dispenser configuration, firmware, and cumulative cycle count."""
+        with self._lock, self._service.session():
+            self._last_status = {**self._read_status1(), **self._read_status2()}
+            return self._last_status
 
     @tlm_stream(interval=10.0, name="status")
     def status_stream(self) -> dict | None:

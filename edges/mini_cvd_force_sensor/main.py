@@ -11,9 +11,14 @@ from puda import EdgeNatsClient, EdgeRunner
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from driver import MiniCvdForceSensorDriver
-from force_sensor_core.config import ForceSensorConfig
-from force_sensor_core.service import ForceSensorService
+if __package__:
+    from .driver import MiniCvdForceSensorDriver
+    from .force_sensor_core.config import ForceSensorConfig
+    from .force_sensor_core.service import ForceSensorService
+else:
+    from driver import MiniCvdForceSensorDriver
+    from force_sensor_core.config import ForceSensorConfig
+    from force_sensor_core.service import ForceSensorService
 
 logger = logging.getLogger(__name__)
 
@@ -45,8 +50,7 @@ class Config(BaseSettings):
         return self
 
 
-async def run() -> None:
-    config = Config()
+def build_sensors(config: Config) -> tuple[ForceSensorService, ForceSensorService]:
     left = ForceSensorService(ForceSensorConfig(
         port=config.force_left_port.strip(),
         baudrate=config.force_left_baudrate,
@@ -61,13 +65,23 @@ async def run() -> None:
         timeout=config.force_right_timeout,
         force_scale=config.force_right_scale,
     ))
+    return left, right
+
+
+def build_runner(config: Config, left: ForceSensorService, right: ForceSensorService) -> EdgeRunner:
     client = EdgeNatsClient(
         servers=[url.strip() for url in config.nats_servers.split(",") if url.strip()],
         machine_id=config.machine_id,
         ca_file=config.puda_nats_ca,
         e2e_key_file=config.puda_e2e_key_file,
     )
-    runner = EdgeRunner(nats_client=client, machine_driver=MiniCvdForceSensorDriver(left, right))
+    return EdgeRunner(nats_client=client, machine_driver=MiniCvdForceSensorDriver(left, right))
+
+
+async def run() -> None:
+    config = Config()
+    left, right = build_sensors(config)
+    runner = build_runner(config, left, right)
     with ExitStack() as sessions:
         for sensor in (left, right):
             sessions.callback(sensor.disconnect)

@@ -1,19 +1,21 @@
 # Mini CVD loader PUDA edge
 
-This edge replaces the LoaderForce SiLA server. It directly controls the GRBL
-loader on `COM9`. The [force sensor edge](../mini_cvd_force_sensor/README.md)
-handles both sensors. The [Qubot edge](../mini-cvd-qubot/README.md) owns the
-rLine pipette end effector.
+One process runs the `mini-cvd-loader` and `mini_cvd_force_sensor` PUDA
+machine IDs. It owns the GRBL loader on COM9 and the two Modbus RTU force
+sensors on COM7 and COM3. The loader reads the same local sensor services
+used by the force-sensor commands and telemetry.
 
-Copy `.env.example` to `.env`, verify every COM port and taught position, then:
+Configure the `.env` files in both Edge folders. Verify the three distinct
+COM ports, sensor scales, and taught positions. Stop the previous loader
+and standalone force-sensor processes before starting this launcher:
 
 ```powershell
-uv sync
-uv run python main.py
+.\mini-cvd-loader.bat
 ```
 
-Startup opens the loader connection. Homing and motion carry PUDA safety
-metadata and require operator confirmation. The former `move_until_force`
-command is unavailable because its stop loop requires local sensor access.
-Workflows that call it must wait for
-a validated force-controlled motion path.
+Check both PUDA machine IDs and verify `get_status` on the loader and
+`read_force` on each sensor side before commissioning `move_until_force`.
+The command requires a homed LEFT or RIGHT axis, a connected local sensor,
+and a validated travel path, feedrate, and force threshold. To roll back
+to separate processes, stop the combined launcher before reclaiming the
+three ports.

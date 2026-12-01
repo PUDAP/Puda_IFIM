@@ -10,8 +10,8 @@ dependencies of the new edges.
 | Host | Machine | Previous route | PUDA route |
 | --- | --- | --- | --- |
 | PC 102 `192.109.209.102` | Mini CVD reactor | SiLA `:61000` to local REST `:5000` | PUDA edge directly to AIBUS COM6 and MFC/solenoid COM5 |
-| PC 102 | Loader | LoaderForce SiLA `:50052` | `mini-cvd-loader` owns COM9 |
-| PC 102 | Force sensors | LoaderForce SiLA `:50052` | `mini_cvd_force_sensor` owns left COM7 and right COM3 |
+| PC 102 | Loader | LoaderForce SiLA `:50052` | Combined loader and force-sensor process serves `mini-cvd-loader` on COM9 |
+| PC 102 | Force sensors | LoaderForce SiLA `:50052` | Same process serves `mini_cvd_force_sensor` on left COM7 and right COM3 |
 | PC 102 | Qubot and rLine end effector | Qubot SiLA `:50054` and prior pipette integration | `mini-cvd-qubot` owns GRBL COM4 and rLine COM8 |
 | PC 102 | Powder dispenser | SiLA `:50053` to COM10 | PUDA edge directly to COM10 |
 | PC 101 `192.109.209.101` | Dobot MG400 | SiLA `:50053` to robot `192.109.209.8` | PUDA edge directly to TCP 29999, 30003, 30004 |
@@ -29,8 +29,9 @@ vibration time, and complete status. Dosing is confirmation-gated.
 
 `mini-cvd-loader` owns the GRBL connection on COM9. It provides status, homing,
 absolute and relative motion, feedrate, and taught positions. Motion requires
-homing in the current edge session. The former `move_until_force` command is
-unavailable because its stop loop depended on direct sensor reads.
+homing in the current edge session. The combined launcher gives
+`move_until_force` direct local access to the left and right sensor services
+without routing the stop loop over NATS.
 
 ## Mini CVD force sensors
 
@@ -63,7 +64,7 @@ local C# REST service has been removed.
 
 | Hardware group | PUDA capabilities |
 | --- | --- |
-| MFC channels `mfc1` H2 20 sccm, `mfc2` Ar 200 sccm, `mfc3` N2 200 sccm | Status, setpoint, open, close, normal control, close all |
+| MFC channels `mfc1` H2 20 sccm, `mfc2` Ar 200 sccm, `mfc3` N2 200 sccm | Status, setpoint, open, close, close all. The upstream on/off solenoids cannot restore PID valve control. |
 | Temperature zones `zoneA`, `zoneB` | Status, temperature program, start, stop, hold, heating state, register read/write |
 | Reactor safety | Health and emergency stop |
 

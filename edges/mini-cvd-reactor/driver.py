@@ -112,10 +112,15 @@ class MiniCvdReactorDriver:
             "unit": "sccm",
         }
 
+    @command
+    def get_gas_flow_rates(self) -> dict:
+        """Return actual and target flow rates for all configured channels."""
+        return {name: self.get_channel_status(name) for name in self._channels}
+
     @tlm_stream(interval=2.0, name="gas_flow")
     def gas_flow_stream(self) -> dict | None:
         try:
-            return {name: self.get_channel_status(name) for name in self._channels}
+            return self.get_gas_flow_rates()
         except Exception:
             return None
 
@@ -166,13 +171,9 @@ class MiniCvdReactorDriver:
 
     @command
     def restore_normal_control(self, channel: str) -> dict:
-        """No-op retained for compatibility; upstream solenoids have no PID mode."""
+        """Report that the deployed upstream solenoid has no PID mode."""
         name = self._channel(channel)
-        return {
-            "success": True,
-            "channel": name,
-            "note": "upstream solenoid has only open/closed states",
-        }
+        raise RuntimeError(f"{name} uses an upstream solenoid with only open and closed states")
 
     @command
     def close_all_valves(self) -> dict:
@@ -183,13 +184,15 @@ class MiniCvdReactorDriver:
     def get_zone_status(self, zone: str) -> dict:
         return self._temperature.read_status(self._zone(zone))
 
+    @command
+    def get_zone_temperatures(self) -> dict:
+        """Return actual temperatures and setpoints for all configured zones."""
+        return {name: self.get_zone_status(name) for name in self._zones}
+
     @tlm_stream(interval=2.0, name="temperature")
     def temperature_stream(self) -> dict | None:
         try:
-            return {
-                name: self.get_zone_status(name)
-                for name in self._zones
-            }
+            return self.get_zone_temperatures()
         except Exception:
             return None
 

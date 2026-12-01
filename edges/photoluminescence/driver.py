@@ -211,19 +211,78 @@ class PhotoluminescenceDriver:
     def camera_info(self) -> dict:
         from thorlabs_camera.device_info import camera_device_info
         from thorlabs_camera.sdk_runtime import camera_available, camera_error
-        info = camera_device_info()
+        with self._lock:
+            info = camera_device_info()
         info["sdk_available"] = bool(camera_available)
         info["sdk_error"] = camera_error or ""
         return info
 
     @command
-    def camera_capture(self, exposure_ms: float, file_format: str = "tiff", gain_db: float = -1.0, bin_x: int = 1, bin_y: int = 1, frame_rate_fps: float = 0.0, output_bit_depth: int = 16) -> dict:
+    def camera_capture(
+        self,
+        exposure_ms: float,
+        file_format: str = "tiff",
+        gain_db: float = -1.0,
+        bin_x: int = 1,
+        bin_y: int = 1,
+        frame_rate_fps: float = 0.0,
+        output_bit_depth: int = 16,
+        use_roi: bool = True,
+        roi_upper_left_x: int = 0,
+        roi_upper_left_y: int = 0,
+        roi_lower_right_x: int = 2048,
+        roi_lower_right_y: int = 2048,
+        black_level: int = 1,
+        hot_pixel_threshold: int = 1,
+        poll_timeout_ms: int = 10000,
+        led_on: bool = False,
+        output_color_space: str = "sRGB",
+        white_balance_red: float | None = None,
+        white_balance_green: float | None = None,
+        white_balance_blue: float | None = None,
+    ) -> dict:
         """Capture one Thorlabs camera frame and save it to the configured directory."""
         from thorlabs_camera.capture_io import capture_and_save
-        kwargs: dict[str, Any] = {"exposure_ms": exposure_ms, "file_format": file_format.lstrip("."), "bin_x": bin_x, "bin_y": bin_y, "frame_rate_fps": None if frame_rate_fps <= 0 else frame_rate_fps, "output_bit_depth": output_bit_depth}
+
+        roi = None
+        if use_roi:
+            if not (0 <= roi_upper_left_x < roi_lower_right_x and 0 <= roi_upper_left_y < roi_lower_right_y):
+                raise ValueError("ROI requires nonnegative upper-left coordinates and increasing bounds")
+            roi = (roi_upper_left_x, roi_upper_left_y, roi_lower_right_x, roi_lower_right_y)
+        channels = (white_balance_red, white_balance_green, white_balance_blue)
+        white_balance = None
+        if any(channel is not None for channel in channels) and all(
+            channel is None or channel > 0 for channel in channels
+        ):
+            white_balance = tuple(1.0 if channel is None else channel for channel in channels)
+        kwargs: dict[str, Any] = {
+            "exposure_ms": exposure_ms,
+            "file_format": file_format.lstrip("."),
+            "bin_x": bin_x,
+            "bin_y": bin_y,
+            "roi": roi,
+            "frame_rate_fps": None if frame_rate_fps <= 0 else frame_rate_fps,
+            "black_level": 1 if black_level < 0 else black_level,
+            "hot_pixel_threshold": 1 if hot_pixel_threshold < 0 else hot_pixel_threshold,
+            "poll_timeout_ms": 2000 if poll_timeout_ms == 0 else poll_timeout_ms,
+            "led_on": led_on,
+            "output_color_space": output_color_space,
+            "output_bit_depth": output_bit_depth,
+            "white_balance": white_balance,
+        }
         if gain_db >= 0:
             kwargs["gain_db"] = gain_db
-        return {"file_path": str(capture_and_save(**kwargs))}
+        with self._lock:
+            return {"file_path": str(capture_and_save(**kwargs))}
+
+    @command
+    def dispose_thorlabs_camera_sdk(self) -> bool:
+        """Release the camera SDK handles. The next camera operation can reopen them."""
+        from thorlabs_camera.sdk_runtime import dispose_sdk
+
+        with self._lock:
+            dispose_sdk()
+        return True
 
     @tlm_stream(interval=10.0, name="devices")
     def device_stream(self) -> dict | None:
@@ -253,8 +312,7 @@ class PhotoluminescenceDriver:
         except Exception:
             pass
         try:
-            from thorlabs_camera.sdk_runtime import dispose_sdk
-            dispose_sdk()
+            self.dispose_thorlabs_camera_sdk()
         except Exception:
             pass
         return True

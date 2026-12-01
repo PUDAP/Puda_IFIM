@@ -99,7 +99,7 @@ The six former feature definitions form one integrated PL instrument:
 | XY and Z stage | Thorlabs Kinesis .NET SDK through pythonnet |
 | Shutter | Thorlabs SC30 serial controller |
 | Spectrometer | AvaSpec vendor DLL |
-| Camera | Thorlabs TSI Python SDK and native DLLs |
+| Camera | Thorlabs TSI Python SDK and native DLLs for discovery, capture with advanced settings, and camera-only SDK disposal |
 
 The edge is Windows-native and opens devices lazily. Vendor DLL paths, serials,
 COM ports, travel limits, and output folders are deployment configuration.

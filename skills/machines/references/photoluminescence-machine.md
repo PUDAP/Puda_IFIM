@@ -15,6 +15,8 @@ Use this reference for `machine_id: "photoluminescence"`.
 ## Capabilities
 
 - `stage_info`, `spectrometer_info`, and `camera_info` provide hardware diagnostics.
+- `camera_capture` saves one frame and supports ROI, sensor corrections, polling timeout, the camera status LED, output color space, and RGB white balance.
+- `dispose_thorlabs_camera_sdk` releases the camera SDK handles. A subsequent camera command or device telemetry poll can reopen them.
 - The `devices` stream reports the XY/Z stages, AvaSpec spectrometer, and Thorlabs camera.
 - Machine state records whether the LED, shutter, and LAC handles have been opened.
 

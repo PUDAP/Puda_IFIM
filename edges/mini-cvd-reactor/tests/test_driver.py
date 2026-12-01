@@ -125,7 +125,7 @@ def test_mfc_ascii_frame_matches_manual():
     assert MfcSerialDevice.build_command(7, "SFR", "1770") == b"\x0207SFR$1770\r"
 
 
-def test_temperature_program_preserves_fixed_and_cooldown_steps():
+def test_temperature_program_stops_at_last_recipe_temperature():
     device = FakeAibus()
     controller = TemperatureController(
         device,
@@ -136,14 +136,56 @@ def test_temperature_program_preserves_fixed_and_cooldown_steps():
         "zoneA",
         [{"targetTemperature": 200, "rampTime": 10}],
     )
-    assert result["stepCount"] == 3
+    assert result["stepCount"] == 2
+    assert [step["temperatureC"] for step in result["steps"]] == [200]
     assert device.writes == [
         (0x50, 250, 1),
         (0x52, 2000, 1),
         (0x51, 100, 1),
-        (0x54, 250, 1),
-        (0x53, 0xFFFF, 1),
-        (0x2B, 3, 1),
+        (0x53, 0xFB46, 1),
+        (0x2B, 2, 1),
         (0x1B, 0, 1),
     ]
 
+
+def test_al1_is_filtered_only_during_confirmed_passive_cooldown(monkeypatch):
+    from dataclasses import replace
+
+    device = FakeAibus()
+    controller = TemperatureController(device, {"zoneA": {"deviceAddress": 1}})
+    controller.initialize_scales()
+    response = replace(
+        device.read_parameter(0, 1), actual_value=280,
+        alarm1_active=True, alarm2_active=True, high_alarm=True,
+    )
+    mode = controller.CONTROL_RUN
+
+    def read(parameter, address):
+        if parameter == controller.PARAM_RUN and mode is None:
+            raise TimeoutError("missing mode")
+        return replace(response, parameter_value=mode or 0)
+
+    monkeypatch.setattr(device, "read_parameter", read)
+    assert controller.read_status("zoneA")["al1Active"]
+
+    controller.set_program("zoneA", [{"targetTemperature": 30, "rampTime": 1}])
+    assert controller.read_status("zoneA")["al1Active"]
+    mode = controller.CONTROL_STOP
+    response = replace(response, output_value=10)
+    assert controller.read_status("zoneA")["al1Active"]
+    response = replace(response, output_value=0)
+    status = controller.read_status("zoneA")
+    assert not status["al1Active"]
+    assert status["al2Active"] and status["hiAL"]
+
+    mode = None
+    assert controller.read_status("zoneA")["al1Active"]
+    mode = controller.CONTROL_STOP
+    response = replace(response, actual_value=250)
+    assert controller.read_status("zoneA")["al1Active"]
+    response = replace(response, actual_value=280)
+    assert controller.read_status("zoneA")["al1Active"]
+
+    controller.set_program("zoneA", [{"targetTemperature": 30, "rampTime": 1}])
+    controller.stop("zoneA")
+    assert controller.read_status("zoneA")["al1Active"]

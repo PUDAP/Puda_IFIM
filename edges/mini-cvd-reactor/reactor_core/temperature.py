@@ -13,6 +13,7 @@ class Zone:
     address: int
     scale: float
     initialized: bool = False
+    recipe_started: bool = False
 
 
 class TemperatureController:
@@ -27,7 +28,8 @@ class TemperatureController:
     CONTROL_HOLD = 2
     MAX_PROGRAM_STEPS = 83
     MAX_HOLD_MINUTES = 9999
-    FINAL_TEMPERATURE_C = 25.0
+    INITIAL_TEMPERATURE_C = 25.0
+    PROGRAM_STOP = -121
 
     def __init__(self, device: AibusDevice, zones: dict[str, dict]) -> None:
         self.device = device
@@ -55,10 +57,12 @@ class TemperatureController:
     def read_status(self, name: str) -> dict:
         zone = self._zone(name)
         result = self.device.read_parameter(self.PARAM_TEMPERATURE, zone.address)
+        actual_temperature = result.actual_value * zone.scale
+        passive_cooldown = self._is_passive_cooldown(zone)
         return {
             "zone": zone.name,
             "deviceAddress": zone.address,
-            "actualTemperature": result.actual_value * zone.scale,
+            "actualTemperature": actual_temperature,
             "setpoint": result.set_value * zone.scale,
             "rawActualValue": result.actual_value,
             "rawSetValue": result.set_value,
@@ -70,9 +74,24 @@ class TemperatureController:
             "dHAL": result.deviation_high_alarm,
             "dLAL": result.deviation_low_alarm,
             "orAL": result.overrange_alarm,
-            "al1Active": result.alarm1_active,
+            "al1Active": result.alarm1_active and not passive_cooldown,
             "al2Active": result.alarm2_active,
         }
+
+    def _is_passive_cooldown(self, zone: Zone) -> bool:
+        if not zone.recipe_started:
+            return False
+        try:
+            status = self.device.read_parameter(self.PARAM_RUN, zone.address)
+        except Exception:
+            # Preserve alarm visibility if controller state cannot be confirmed.
+            return False
+        if status.parameter_value != self.CONTROL_STOP or status.output_value != 0:
+            return False
+        if status.actual_value * zone.scale <= self.INITIAL_TEMPERATURE_C:
+            zone.recipe_started = False
+            return False
+        return True
 
     def set_program(self, name: str, steps: list[dict]) -> dict:
         zone = self._zone(name)
@@ -108,21 +127,17 @@ class TemperatureController:
                 }
             )
 
-        final_index = len(steps)
-        encoded.append(
-            {
-                "temperatureC": self.FINAL_TEMPERATURE_C,
-                "rampTimeMinutes": -1,
-                "temperatureParameter": self.PARAM_STEP_TEMPERATURE + 2 * (final_index + 1),
-                "temperatureRaw": round(self.FINAL_TEMPERATURE_C / zone.scale),
-                "timeParameter": self.PARAM_STEP_TIME + 2 * final_index,
-                "timeRaw": 0xFFFF,
-            }
-        )
+        # A negative program time is a controller instruction. The terminal
+        # segment starts at the last recipe temperature and stops heater output.
+        stop_time = round(self.PROGRAM_STOP / zone.scale)
+        if not -0x8000 <= stop_time < 0:
+            raise ValueError(f"program stop cannot be represented at scale {zone.scale}")
+        stop_parameter = self.PARAM_STEP_TIME + 2 * len(steps)
 
-        initial_raw = round(self.FINAL_TEMPERATURE_C / zone.scale)
-        self.device.write_parameter(self.PARAM_STEP_TEMPERATURE, initial_raw, zone.address)
+        zone.recipe_started = False
+        initial_raw = round(self.INITIAL_TEMPERATURE_C / zone.scale)
         try:
+            self.device.write_parameter(self.PARAM_STEP_TEMPERATURE, initial_raw, zone.address)
             for entry in encoded:
                 self.device.write_parameter(
                     entry["temperatureParameter"], entry["temperatureRaw"], zone.address
@@ -130,13 +145,15 @@ class TemperatureController:
                 self.device.write_parameter(
                     entry["timeParameter"], entry["timeRaw"], zone.address
                 )
-            total_steps = len(steps) + 2
+            self.device.write_parameter(stop_parameter, stop_time & 0xFFFF, zone.address)
+            total_steps = len(steps) + 1
             self.device.write_parameter(self.PARAM_STEP_COUNT, total_steps, zone.address)
             self.device.write_parameter(self.PARAM_RUN, self.CONTROL_RUN, zone.address)
         except Exception:
             self.device.write_parameter(self.PARAM_RUN, self.CONTROL_STOP, zone.address)
             raise
 
+        zone.recipe_started = True
         return {
             "success": True,
             "zone": name,
@@ -175,6 +192,7 @@ class TemperatureController:
 
     def write_register(self, name: str, parameter: int, value: int) -> dict:
         zone = self._zone(name)
+        zone.recipe_started = False
         self.device.write_parameter(parameter, value, zone.address)
         return {
             "success": True,
@@ -186,6 +204,7 @@ class TemperatureController:
 
     def _set_control(self, name: str, value: int, state: str) -> dict:
         zone = self._zone(name)
+        zone.recipe_started = False
         self.device.write_parameter(self.PARAM_RUN, value, zone.address)
         return {"success": True, "zone": name, "state": state}
 

@@ -42,6 +42,17 @@ At startup the edge:
    when the RFS query fails.
 4. Connects to NATS only after direct controller initialization succeeds.
 
+## Temperature program completion
+
+The final ramp reaches the last recipe temperature. The controller then
+executes a program stop so the reactor cools passively. Before deploying,
+verify that the installed firmware interprets program time `-121.0` as STOP
+and that heater output turns off at the end of a test program.
+
+PUDA filters AL1 after a driver-started recipe when the controller reports
+STOP and zero heater output. Reporting resumes at 25 ?C, after manual
+heating control, or when the driver restarts. Other alarm flags remain visible.
+
 ## Safety
 
 - Temperature programs default to a 1050 C stable working limit.

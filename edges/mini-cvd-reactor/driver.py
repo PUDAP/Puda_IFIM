@@ -182,7 +182,8 @@ class MiniCvdReactorDriver:
 
     @command
     def get_zone_status(self, zone: str) -> dict:
-        return self._temperature.read_status(self._zone(zone))
+        with self._lock:
+            return self._temperature.read_status(self._zone(zone))
 
     @command
     def get_zone_temperatures(self) -> dict:
@@ -224,15 +225,18 @@ class MiniCvdReactorDriver:
         confirm=True,
     )
     def start_heating(self, zone: str) -> dict:
-        return self._temperature.start(self._zone(zone))
+        with self._lock:
+            return self._temperature.start(self._zone(zone))
 
     @command
     def stop_heating(self, zone: str) -> dict:
-        return self._temperature.stop(self._zone(zone))
+        with self._lock:
+            return self._temperature.stop(self._zone(zone))
 
     @command
     def hold_heating(self, zone: str) -> dict:
-        return self._temperature.hold(self._zone(zone))
+        with self._lock:
+            return self._temperature.hold(self._zone(zone))
 
     @command
     def get_heating_status(self, zone: str) -> dict:
@@ -279,9 +283,10 @@ class MiniCvdReactorDriver:
                     f"register value encodes {temperature} C, above configured "
                     f"limit {self._temperature_limit} C"
                 )
-        return self._temperature.write_register(
-            zone_name, parameter_address, value
-        )
+        with self._lock:
+            return self._temperature.write_register(
+                zone_name, parameter_address, value
+            )
 
     @command
     def emergency_stop(self) -> dict:
@@ -289,7 +294,8 @@ class MiniCvdReactorDriver:
         errors: dict[str, str] = {}
         for name in self._zones:
             try:
-                self._temperature.stop(name)
+                with self._lock:
+                    self._temperature.stop(name)
             except Exception as exc:
                 errors[f"temperature:{name}"] = str(exc)
         try:

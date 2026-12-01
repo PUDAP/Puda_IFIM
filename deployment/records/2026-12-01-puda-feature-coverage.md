@@ -17,6 +17,10 @@ Deployment record for **2026-12-01 (Singapore time)**. This follows the
   exposes ROI, black level, hot-pixel threshold, polling timeout, camera status
   LED, output color space, and RGB white balance through `camera_capture`.
 
+- The reactor driver ends temperature recipes with a controller STOP
+  instruction for passive cooldown. PUDA filters AL1 during confirmed
+  passive cooldown above 25 ?C after a driver-started recipe.
+
 ## Verification
 
 | Check | Evidence |
@@ -24,7 +28,23 @@ Deployment record for **2026-12-01 (Singapore time)**. This follows the
 | Feature audit | Compared 22 supplied definitions with all seven PUDA drivers and their launch paths. Dobot, dispenser, force sensors, and loader have functional coverage in code. Dispenser publishes dose progress through telemetry. |
 | Combined launcher | A simulated launch checked both machine IDs, shared sensor instances, duplicate-port rejection, and cleanup. Eleven loader, force-sensor, and reactor tests passed after the launcher update. |
 | Photoluminescence | The driver test passed. Mocked checks verified PUDA command registration, capture-option forwarding, existing defaults, and camera SDK disposal. |
-| Target-host rollout | PC 102 combined launcher and PC 101 camera changes remain unverified on the target hosts. No live NATS or hardware checks were performed for this record. |
+| Target-host rollout | PC 102 combined launcher and PC 101 camera changes remain unverified on the target hosts. |
+
+### Reactor live validation
+
+The updated reactor edge restarted at 17:59 SGT and resumed telemetry.
+Zone A started at 18:00:08 SGT with a 1-minute ramp to 35 ?C and a 1-minute
+hold. Two-second telemetry showed the controller setpoint reach 35.0 ?C at
+18:01:08 and the measured temperature reach 35.0 ?C at 18:01:52.
+
+At 18:02:12 the controller reported STOP and zero heater output. The actual
+temperature was 35.1 ?C and the displayed setpoint had returned to 25.0 ?C.
+The submitted program contained only the two 35 ?C steps. At 18:03:42
+Zone A had passively cooled to 29.4 ?C, while Zone B read 24.6 ?C.
+
+All eight reactor tests passed, including the AL1 filter test. Live telemetry
+showed AL1 clear in PUDA, and the raw controller AL1 bit was not independently
+captured during cooldown.
 
 ## Open items
 

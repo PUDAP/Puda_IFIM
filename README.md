@@ -7,8 +7,9 @@ SiLA servers, generated gRPC code, SiLA certificates, and SiLA discovery are
 not runtime dependencies.
 
 > **Current status:** source-ready and locally tested without hardware. The
-> local NATS broker is running on `ifim-linux`. Target-host connectivity,
-> controllers, physical commands, and labware positions are pending commissioning.
+> NATS, InfluxDB, and PUDA Logger are running on `ifim-linux`. Live Mini CVD
+> telemetry ingestion was verified on 2 December 2026. See the logger deployment
+> record for the verification scope and outstanding checks.
 
 ## Deployment topology
 
@@ -35,6 +36,11 @@ call graph and a file-by-file explanation of every machine's hardware core.
 | Shared service host | Service | Endpoint |
 | --- | --- | --- |
 | `ifim-linux` | [Single-node NATS and JetStream](services/nats/single-node/) | `nats://127.0.0.1:4222` locally, `nats://192.109.209.111:4222` from PC 102 |
+| `ifim-linux` | [InfluxDB and PUDA Logger](services/influxdb/) | Logger uses `http://127.0.0.1:8181` and `nats://127.0.0.1:4222` |
+
+The InfluxDB server and logger were imported from
+[`PUDAP/puda-logger` at `a849578`](https://github.com/PUDAP/puda-logger/tree/a849578cfc33ea7d3e872fb8fdee8c2cab5b83a9/influxdb).
+See the [logger deployment record](deployment/records/2026-12-02-puda-logger.md) for validation and runtime status.
 
 ## Repository layout
 

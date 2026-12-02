@@ -6,10 +6,12 @@ PUDA edge services that connect to the supplied hardware layers directly.
 SiLA servers, generated gRPC code, SiLA certificates, and SiLA discovery are
 not runtime dependencies.
 
-> **Current status:** source-ready and locally tested without hardware. The
-> NATS, InfluxDB, and PUDA Logger are running on `ifim-linux`. Live Mini CVD
-> telemetry ingestion was verified on 2 December 2026. See the logger deployment
-> record for the verification scope and outstanding checks.
+> **Current status, 2 December 2026 (SGT).** NATS, InfluxDB, PUDA Logger,
+> and Grafana are running on `ifim-linux`. The Hermes gateway has the Hermes
+> logger enabled. The combined IFIM dashboard shows equipment telemetry,
+> commands, and Hermes activity. Live Mini CVD telemetry and Hermes CLI and
+> Telegram turns were verified in InfluxDB. The deployment records below
+> describe the verification scope.
 
 ## Deployment topology
 
@@ -37,10 +39,17 @@ call graph and a file-by-file explanation of every machine's hardware core.
 | --- | --- | --- |
 | `ifim-linux` | [Single-node NATS and JetStream](services/nats/single-node/) | `nats://127.0.0.1:4222` locally, `nats://192.109.209.111:4222` from PC 102 |
 | `ifim-linux` | [InfluxDB and PUDA Logger](services/influxdb/) | Logger uses `http://127.0.0.1:8181` and `nats://127.0.0.1:4222` |
+| `ifim-linux` | [Grafana](services/grafana/) | `http://127.0.0.1:3000/d/ifim/ifim` |
+| `ifim-linux` | [Hermes logger](services/hermes-logger/) | `hermes-logs` database at `http://127.0.0.1:8181` |
 
 The InfluxDB server and logger were imported from
 [`PUDAP/puda-logger` at `a849578`](https://github.com/PUDAP/puda-logger/tree/a849578cfc33ea7d3e872fb8fdee8c2cab5b83a9/influxdb).
 See the [logger deployment record](deployment/records/2026-12-02-puda-logger.md) for validation and runtime status.
+
+Grafana was adapted from [`PUDAP/puda-grafana` at `aca6929`](https://github.com/PUDAP/puda-grafana/tree/aca692983f1d522afb05e96c360e60dd7478b60b).
+See the [Grafana deployment record](deployment/records/2026-12-02-grafana.md) for runtime status.
+
+The Hermes logger was adapted from [`PUDAP/hermes-logger` at `044d7fe`](https://github.com/PUDAP/hermes-logger/tree/044d7fe3ccd645497b55dccdd230ba533531a416). See the [Hermes logger deployment record](deployment/records/2026-12-02-hermes-logger.md).
 
 ## Repository layout
 

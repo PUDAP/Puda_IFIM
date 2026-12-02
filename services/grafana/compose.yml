@@ -1,0 +1,29 @@
+name: ifim-grafana
+
+services:
+  grafana:
+    image: grafana/grafana:13.0.1
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      GF_SERVER_HTTP_ADDR: ${GRAFANA_BIND_ADDRESS:-127.0.0.1}
+      GF_SERVER_HTTP_PORT: ${GRAFANA_PORT:-3000}
+      GF_SECURITY_ADMIN_USER: IFIM
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_PLUGINS_PREINSTALL_SYNC: marcusolsson-dynamictext-panel@6.3.1
+      INFLUXDB_URL: ${INFLUXDB_URL:-http://127.0.0.1:8181}
+      INFLUXDB_PUDA_DATABASE: ${INFLUXDB_PUDA_DATABASE:-puda}
+      INFLUXDB_HERMES_DATABASE: ${INFLUXDB_HERMES_DATABASE:-hermes-logs}
+      INFLUXDB_TOKEN: ${INFLUXDB_TOKEN:?Set INFLUXDB_TOKEN in .env}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://$${GF_SERVER_HTTP_ADDR}:$${GF_SERVER_HTTP_PORT}/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./provisioning:/etc/grafana/provisioning:ro
+      - ./dashboards:/etc/grafana/dashboards:ro
+
+volumes:
+  grafana_data:

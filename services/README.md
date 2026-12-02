@@ -9,6 +9,7 @@ services/
 |-- influxdb/
 |   |-- server/           # Database server
 |   `-- logger/           # PUDA logger writing to that database
+|-- hermes-logger/          # Hermes observer plugin writing to InfluxDB
 |-- grafana/
 `-- livestream/
 ```
@@ -50,3 +51,19 @@ ORDER BY latest DESC;
 
 See the [deployment record](../deployment/records/2026-12-02-puda-logger.md)
 for verified ingestion and pending checks.
+
+## Hermes logging and Grafana
+
+The [Hermes logger](hermes-logger/) runs inside the Hermes gateway on
+`ifim-linux` and writes observer events to `hermes-logs`. The PUDA Logger
+writes equipment telemetry and commands to `puda`.
+
+The [Grafana service](grafana/) reads both databases. Open the
+[combined IFIM dashboard](http://127.0.0.1:3000/d/ifim/ifim) for rolling
+chat and tools, the machine and event timeline, driver telemetry, tokens,
+and event logs. On a new deployment, start InfluxDB and the PUDA Logger,
+enable the Hermes logger, then prepare the Hermes query schema and start
+Grafana using its service guide.
+
+See the [Hermes logger record](../deployment/records/2026-12-02-hermes-logger.md)
+and [Grafana record](../deployment/records/2026-12-02-grafana.md) for live checks.

@@ -5,7 +5,11 @@ machine IDs. It owns the GRBL loader on COM9 and the two Modbus RTU force
 sensors on COM7 and COM3. The loader reads the same local sensor services
 used by the force-sensor commands and telemetry.
 
-Configure the `.env` files in both Edge folders. Verify the three distinct
+Set `ENABLE_FORCE_SENSORS=false` in the loader's `.env` to run only the
+loader. In this mode, the standalone force-sensor Edge can own COM7 and COM3,
+and the loader's `move_until_force` command requires combined mode.
+
+For combined mode, configure the `.env` files in both Edge folders. Verify the three distinct
 COM ports, sensor scales, and taught positions. Stop the previous loader
 and standalone force-sensor processes before starting this launcher:
 

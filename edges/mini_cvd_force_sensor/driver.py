@@ -49,8 +49,12 @@ class MiniCvdForceSensorDriver:
 
     @command
     def read_force(self, side: Side) -> dict:
-        """Read force, stability, alarm status, and error flags for one side."""
-        return {"side": side, **asdict(self._call_sensor(side, "read_snapshot"))}
+        """Read force in newtons (N), stability, alarm status, and error flags for one side."""
+        snapshot = self._call_sensor(side, "read_snapshot")
+        reading = asdict(snapshot)
+        # The configured sensor service reports millinewtons.
+        reading["force"] = snapshot.force / 1000
+        return {"side": side, **reading, "unit": "N"}
 
     @command
     def read_stable(self, side: Side) -> bool:

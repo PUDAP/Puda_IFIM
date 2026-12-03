@@ -15,16 +15,16 @@ ENV_EXAMPLE = Path(__file__).resolve().parents[1] / ".env.example"
 def test_command_and_streams_route_to_the_selected_sensor():
     left = Mock(is_connected=True)
     right = Mock(is_connected=False)
-    left.read_snapshot.return_value = ForceSnapshot(12.0, True, 1, 2)
-    right.read_snapshot.return_value = ForceSnapshot(-3.0, False, 0, 4)
+    left.read_snapshot.return_value = ForceSnapshot(309.0, True, 1, 2)
+    right.read_snapshot.return_value = ForceSnapshot(-7.0, False, 0, 4)
     driver = MiniCvdForceSensorDriver(left, right)
 
     assert driver.snapshot() == {"left_connected": True, "right_connected": False}
     assert driver.read_force("LEFT") == driver.force_left_stream() == {
-        "side": "LEFT", "force": 12.0, "stable": True, "alarm_status": 1, "error_flags": 2,
+        "side": "LEFT", "force": 0.309, "unit": "N", "stable": True, "alarm_status": 1, "error_flags": 2,
     }
     assert driver.read_force("RIGHT") == driver.force_right_stream() == {
-        "side": "RIGHT", "force": -3.0, "stable": False, "alarm_status": 0, "error_flags": 4,
+        "side": "RIGHT", "force": -0.007, "unit": "N", "stable": False, "alarm_status": 0, "error_flags": 4,
     }
     with pytest.raises(ValueError, match="LEFT or RIGHT"):
         driver.read_force("OTHER")

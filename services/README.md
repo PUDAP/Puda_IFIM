@@ -59,7 +59,7 @@ The [Hermes logger](hermes-logger/) runs inside the Hermes gateway on
 writes equipment telemetry and commands to `puda`.
 
 The [Grafana service](grafana/) reads both databases. Open the
-[combined IFIM dashboard](http://127.0.0.1:3000/d/ifim/ifim) for rolling
+[combined IFIM dashboard](http://ifim-linux:3000/d/ifim/ifim) for rolling
 chat and tools, the machine and event timeline, driver telemetry, tokens,
 and event logs. On a new deployment, start InfluxDB and the PUDA Logger,
 enable the Hermes logger, then prepare the Hermes query schema and start
@@ -67,3 +67,22 @@ Grafana using its service guide.
 
 See the [Hermes logger record](../deployment/records/2026-12-02-hermes-logger.md)
 and [Grafana record](../deployment/records/2026-12-02-grafana.md) for live checks.
+
+## Browser access over Tailscale
+
+| Service | URL | Sign-in |
+| --- | --- | --- |
+| PUDA Dashboard | `http://ifim-linux:4000/` | Choose **Continue as guest** for passwordless access |
+| Hermes Webapp with PUDA Dashboard | `http://ifim-linux:5000/#/puda-overview` | Sign in to Hermes as `ifim`, then choose **Continue as guest** in the PUDA frame if prompted |
+| Grafana | `http://ifim-linux:3000/d/ifim/ifim` | Sign in as `IFIM` |
+
+All three routes also accept `ifim-linux.taimen-truck.ts.net` and `100.66.76.12`.
+Hermes runs from `main`. In the Agents sidebar, Webapp conversations appear
+under **Local chats** and Telegram conversations under **Telegram**.
+
+If the PUDA frame reports an old address, open **Connection**, set the
+dashboard address to `http://100.66.76.12:4000`, and select **Save and check**.
+Hermes saves this address on the gateway.
+
+See the [Webapp access and Hermes deployment record](../deployment/records/2026-12-04-webapp-access.md)
+for proxy mappings and live checks.

@@ -20,9 +20,22 @@ sudo docker compose up -d --wait
 curl -fsS http://127.0.0.1:3000/api/health
 ```
 
-Open [the IFIM dashboard](http://127.0.0.1:3000/d/ifim/ifim) and sign in as
-`IFIM` with the password in the local `.env`. From another machine,
-forward port 3000 with `ssh -L 3000:127.0.0.1:3000 <user>@ifim-linux`.
+From a Tailscale client, open `http://ifim-linux:3000/d/ifim/ifim` and sign
+in as `IFIM`. The loopback URL on `ifim-linux` is
+`http://127.0.0.1:3000/d/ifim/ifim`.
+
+To reset the existing account, run the following from this directory using
+an account with Docker access through sudo. The CLI prompts for the new
+password on standard input.
+
+```bash
+sudo docker compose exec grafana grafana cli \
+  --homepath /usr/share/grafana --config /etc/grafana/grafana.ini \
+  admin reset-admin-password --password-from-stdin
+```
+
+Update the local `.env` separately if a future fresh deployment should use
+the same password.
 
 The service uses Linux host networking to reach InfluxDB on loopback.
 Grafana itself also listens on loopback by default. Its settings persist

@@ -39,8 +39,12 @@ call graph and a file-by-file explanation of every machine's hardware core.
 | --- | --- | --- |
 | `ifim-linux` | [Single-node NATS and JetStream](services/nats/single-node/) | `nats://127.0.0.1:4222` locally, `nats://192.109.209.111:4222` from PC 102 |
 | `ifim-linux` | [InfluxDB and PUDA Logger](services/influxdb/) | Logger uses `http://127.0.0.1:8181` and `nats://127.0.0.1:4222` |
-| `ifim-linux` | [Grafana](services/grafana/) | `http://127.0.0.1:3000/d/ifim/ifim` |
+| `ifim-linux` | PUDA Dashboard | `http://ifim-linux:4000/` over Tailscale |
+| `ifim-linux` | Hermes Webapp with PUDA Dashboard | `http://ifim-linux:5000/#/puda-overview` over Tailscale |
+| `ifim-linux` | [Grafana](services/grafana/) | `http://ifim-linux:3000/d/ifim/ifim` over Tailscale |
 | `ifim-linux` | [Hermes logger](services/hermes-logger/) | `hermes-logs` database at `http://127.0.0.1:8181` |
+
+See the [Webapp access and Hermes deployment record](deployment/records/2026-12-04-webapp-access.md) for proxy ports and verification.
 
 The InfluxDB server and logger were imported from
 [`PUDAP/puda-logger` at `a849578`](https://github.com/PUDAP/puda-logger/tree/a849578cfc33ea7d3e872fb8fdee8c2cab5b83a9/influxdb).

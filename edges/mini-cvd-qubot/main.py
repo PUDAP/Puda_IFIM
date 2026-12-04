@@ -20,6 +20,7 @@ class Config(BaseSettings):
     nats_servers: str
     qubot_port: str
     qubot_baudrate: int
+    qubot_home_on_startup: bool = False
     pipette_port: str
     pipette_baudrate: int
     pipette_address: str
@@ -43,6 +44,7 @@ async def run() -> None:
         config.qubot_baudrate,
         config.positions_file,
         config.allow_raw_gcode,
+        home_on_startup=config.qubot_home_on_startup,
         pipette_port=config.pipette_port,
         pipette_baudrate=config.pipette_baudrate,
         pipette_address=config.pipette_address,

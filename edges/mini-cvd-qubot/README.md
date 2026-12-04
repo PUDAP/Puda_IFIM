@@ -11,8 +11,12 @@ for a Qubot without the end effector.
 Copy `.env.example` to `.env`, verify the port and taught coordinates, then run
 `uv sync` and `uv run python main.py`. Startup checks the GRBL identity,
 travel settings, and pipette resolution. The local frame is X 0 to 175 mm,
-Y −190 to 0 mm, and Z −125 to 0 mm. Motion requires the explicit PUDA `home`
-command to succeed.
+Y −190 to 0 mm, and Z −125 to 0 mm. The gantry must be homed before running motion commands. By default, use the
+PUDA `home` command. Set `QUBOT_HOME_ON_STARTUP=true` in the edge's `.env` to
+home all axes after the startup checks and before the edge connects to PUDA.
+Every start or restart with this setting enabled moves the gantry. Keep the
+full travel area clear and ensure nobody is reaching into it before starting
+the edge. If homing fails, the edge closes both ports and exits.
 Raw G-code remains disabled unless `ALLOW_RAW_GCODE=true` is deliberately set.
 
 ## Labware positions

@@ -69,6 +69,7 @@ class MiniCvdQubotDriver:
         positions_file: str | Path = DEFAULT_LAYOUT_PATH,
         allow_raw_gcode: bool = False,
         *,
+        home_on_startup: bool = False,
         pipette_port: str = "",
         pipette_baudrate: int = 9600,
         pipette_address: str = "1",
@@ -111,6 +112,8 @@ class MiniCvdQubotDriver:
                 expected_resolution = int(self._pipette.spec.microliters_per_step * 1000)
                 if int(resolution) != expected_resolution:
                     raise RuntimeError(f"Unexpected rLine resolution {resolution} nL/step")
+            if home_on_startup:
+                self.home()
         except BaseException:
             self.shutdown()
             raise

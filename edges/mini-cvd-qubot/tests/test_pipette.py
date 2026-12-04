@@ -51,6 +51,31 @@ def test_startup_uses_ifim_frame_and_pipette_without_homing(controllers):
     assert driver.get_position() == {"x": 0.0, "y": 0.0, "z": 0.0}
 
 
+def test_startup_homes_when_enabled(controllers):
+    gantry, _ = controllers
+    driver = MiniCvdQubotDriver("COM4", home_on_startup=True)
+
+    gantry.execute.assert_any_call("$H", timeout=60.0)
+    assert driver.snapshot()["homed"]
+
+
+def test_startup_homing_failure_closes_both_ports(controllers):
+    gantry, pipette = controllers
+    execute = gantry.execute.side_effect
+
+    def fail_home(line, **kwargs):
+        if line == "$H":
+            return "ALARM:9"
+        return execute(line, **kwargs)
+
+    gantry.execute.side_effect = fail_home
+    with pytest.raises(RuntimeError, match="ALARM:9"):
+        MiniCvdQubotDriver("COM4", pipette_port="COM8", home_on_startup=True)
+
+    gantry.disconnect.assert_called_once()
+    pipette.disconnect.assert_called_once()
+
+
 def test_qubot_owns_pipette_commands_and_releases_both_ports(controllers):
     gantry, pipette = controllers
     driver = MiniCvdQubotDriver("COM4", pipette_port="COM8")

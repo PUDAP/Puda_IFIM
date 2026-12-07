@@ -20,7 +20,7 @@ Use this reference for `machine_id: "dobot-mg400"`.
 
 ## Status and command example
 
-PC 101 hosts this edge. The configured robot is `192.109.209.8` with dashboard TCP 29999, motion TCP 30003, and feedback TCP 30004.
+PC 101 is the documented host. A different host needs TCP access to all three robot ports. The configured robot is `192.109.209.8` with dashboard TCP 29999, motion TCP 30003, and feedback TCP 30004.
 
 ```json
 {

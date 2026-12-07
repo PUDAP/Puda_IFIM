@@ -15,7 +15,8 @@ Use this reference for `machine_id: "mini-cvd-qubot"`.
 ## Capabilities
 
 - `get_status` and `status` telemetry report GRBL state.
-- `pipette_status` reports the pipette separately. The driver advertises homing, motion, and pipette commands.
+- Gantry commands cover connection, idle waits, motion, overrides, and settings. Point-to-point X/Y travel uses a default Z clearance of -10 mm.
+- `pipette_status` reports the pipette separately. The driver also exposes pipette connection, piston position, tip ejection, blowout, speed, and error commands.
 
 ## Status and command example
 
@@ -31,5 +32,5 @@ The GRBL stage uses COM4 and the rLine pipette uses COM8. The status stream publ
 
 ## Rules and restrictions
 
-- Confirm stage homing and pipette initialization separately. Pipette zeroing can move the plunger and requires an explicit request and tip clearance.
+- Confirm stage homing and pipette initialization separately. Before restarting with automatic homing and zeroing enabled, clear the gantry travel area and remove the pipette tip. Manual zeroing requires operator confirmation.
 - Compare telemetry timestamps with stored state. Report stale or missing data with its source.

@@ -150,10 +150,12 @@ Startup reads the gantry firmware and configuration, applies the measured
 X/Y/Z limits in software, and verifies the pipette resolution for
 `RLineModel.UL_5_200`. Gantry motion requires explicit homing. Aspiration
 and dispensing require confirmation and successful pipette zeroing in the
-current edge session. The `estop` command feed-holds the gantry only.
+current edge session. Point-to-point X/Y moves use a default -10 mm Z
+clearance. The edge can home and zero the pipette before registering with PUDA
+when enabled in deployment settings. The `estop` command feed-holds the gantry only.
 
-`Z_ORIGIN` and `TIP_LENGTH` are recorded in `driver.py`. The current 97 mm
-value is unverified and is not applied to labware positions or motion. The
+`Z_ORIGIN` and `TIP_LENGTH` are recorded in `driver.py`. The recorded tip length is
+59 mm. The driver does not apply it to labware positions or motion. The
 legacy SiLA XML provides piston step positions and gives no physical tip
 length.
 

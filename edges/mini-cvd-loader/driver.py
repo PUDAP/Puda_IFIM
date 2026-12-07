@@ -118,9 +118,12 @@ class MiniCvdLoaderDriver:
         confirm=True,
     )
     def home(self, axis: str) -> dict:
-        """Home LEFT, RIGHT, or POWDER and wait until the loader is idle."""
+        """Home LEFT or RIGHT and wait for idle. POWDER (Y) homing is skipped."""
         key = axis.strip().upper()
         with self._operation():
+            if key == "POWDER":
+                self._last_response = "POWDER (Y) homing skipped"
+                return {"response": self._last_response, "status": {"state": "skipped"}}
             response = self._loader.home_axis(key)
             self._last_response = response
             status = self._loader.wait_until_idle(timeout=600.0)

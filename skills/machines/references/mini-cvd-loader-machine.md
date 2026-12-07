@@ -19,7 +19,7 @@ Use this reference for `machine_id: "mini-cvd-loader"`.
 
 ## Status and command example
 
-The controller uses COM9. Telemetry publishes every 2 seconds. `homed_axes` is reported separately in machine state.
+The controller uses COM9. Telemetry publishes every 2 seconds. `homed_axes` is reported separately in machine state. The `home` command reports `POWDER` (Y) as skipped.
 
 ```json
 {

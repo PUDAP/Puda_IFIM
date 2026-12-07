@@ -5,7 +5,8 @@ from __future__ import annotations
 import re
 import threading
 import time
-from math import isfinite
+from contextlib import contextmanager
+from math import isfinite, isnan
 from pathlib import Path
 from typing import Any
 
@@ -30,11 +31,12 @@ FRAME = Frame(
     },
 )
 SOFT_LIMITS = None
+DEFAULT_Z_CLEARANCE = -10.0
 
 # Pipette
 PIPETTE_MODEL = RLineModel.UL_5_200
 Z_ORIGIN = Position(x=0, y=0, z=0)
-TIP_LENGTH = 97  # Pipette tip length in mm
+TIP_LENGTH = 59  # Pipette tip length in mm
 
 
 class MiniCvdGantry(GrblHALController):
@@ -70,6 +72,7 @@ class MiniCvdQubotDriver:
         allow_raw_gcode: bool = False,
         *,
         home_on_startup: bool = False,
+        rapid_half_speed: bool = False,
         pipette_port: str = "",
         pipette_baudrate: int = 9600,
         pipette_address: str = "1",
@@ -84,6 +87,8 @@ class MiniCvdQubotDriver:
             raise ValueError("The rLine driver requires PIPETTE_ADDRESS=1 and PIPETTE_ENABLE_LRC=false")
         self._deck = Deck.from_frame(FRAME, labware_paths=[LABWARE_DIR])
         self._positions = load_taught_positions(positions_file, FRAME, self._deck)
+        self._port = port
+        self._baudrate = baudrate
         self._gantry = MiniCvdGantry(port_name=port, baudrate=baudrate, timeout=5)
         self._pipette = (
             SatoriusController(
@@ -95,28 +100,65 @@ class MiniCvdQubotDriver:
             if pipette_port else None
         )
         self._pipette_initialized = False
+        self._pipette_volume_known = False
         self._pipette_volume_steps = 0
+        self._pipette_last_error = ""
         self._allow_raw_gcode = allow_raw_gcode
+        self._rapid_half_speed = rapid_half_speed
         self._homed = False
         self._absolute = True
         self._last_status: dict = {}
         self._lock = threading.RLock()
 
         try:
-            self._gantry.connect()
-            FRAME.apply_axis_limits(self._gantry, SOFT_LIMITS)
-            self._verify_gantry_configuration()
+            self._connect_gantry()
             if self._pipette is not None:
-                self._pipette.connect()
-                resolution = self._pipette_read("DR")
-                expected_resolution = int(self._pipette.spec.microliters_per_step * 1000)
-                if int(resolution) != expected_resolution:
-                    raise RuntimeError(f"Unexpected rLine resolution {resolution} nL/step")
+                self.pipette_connect()
             if home_on_startup:
                 self.home()
         except BaseException:
             self.shutdown()
             raise
+
+    def _connect_gantry(self) -> None:
+        self._homed = False
+        self._absolute = True
+        self._last_status = {}
+        self._gantry.connect()
+        try:
+            FRAME.apply_axis_limits(self._gantry, SOFT_LIMITS)
+            self._verify_gantry_configuration()
+            if self._rapid_half_speed:
+                self.rapid_override_half()
+        except Exception:
+            self._gantry.disconnect()
+            raise
+
+    @command
+    @safety(summary="Connects the configured gantry and optionally homes it.", hazards=["unexpected motion"], requires="Clear the travel area before requesting homing.", confirm=True)
+    def connect(self, port: str = "", baudrate: int | None = None, home: bool = False) -> bool:
+        """Reconnect to the gantry using its deployment serial settings."""
+        if port and port.strip().casefold() != self._port.casefold():
+            raise ValueError("port must match the configured QUBOT_PORT")
+        if baudrate is not None and baudrate != self._baudrate:
+            raise ValueError("baudrate must match the configured QUBOT_BAUDRATE")
+        with self._lock:
+            if not self._gantry.is_connected:
+                self._connect_gantry()
+            if home:
+                self.home()
+        return True
+
+    @command
+    def disconnect(self) -> bool:
+        """Close the gantry connection while keeping the pipette connected."""
+        with self._lock:
+            if self._gantry.is_connected:
+                self._wait_idle(15.0, allow_alarm=True)
+                self._gantry.disconnect()
+            self._homed = False
+            self._last_status = {}
+        return True
 
     def _verify_gantry_configuration(self) -> None:
         identity = self._gantry.get_info()
@@ -146,16 +188,23 @@ class MiniCvdQubotDriver:
             raise RuntimeError(f"GRBL rejected {line}: {response}")
         return response
 
-    def _wait_idle(self, timeout: float) -> dict:
+    def _wait_idle(self, timeout: float, poll_interval: float = 0.05, *, allow_alarm: bool = False) -> dict:
         deadline = time.monotonic() + timeout
         while (remaining := deadline - time.monotonic()) > 0:
             status = self._read_status(min(remaining, 2.0))
-            if status["state"] == "Idle":
+            if status["state"] == "Idle" or (allow_alarm and status["state"] == "Alarm"):
                 return status
             if status["state"] in {"Alarm", "Door"}:
                 raise RuntimeError(f"GRBL is in {status['state']} state")
-            time.sleep(0.05)
+            time.sleep(min(poll_interval, max(0.0, deadline - time.monotonic())))
         raise TimeoutError("Timed out waiting for the gantry to become idle")
+
+    @command
+    def wait_until_idle(self, poll_interval: float = 0.05, timeout: float = 30.0) -> dict:
+        if not all(isfinite(value) and value > 0 for value in (poll_interval, timeout)):
+            raise ValueError("poll_interval and timeout must be finite and positive")
+        with self._lock:
+            return self._wait_idle(timeout, poll_interval)
 
     def _read_status(self, timeout: float = 2.0) -> dict:
         response = self._gantry.execute("?", timeout=timeout)
@@ -172,15 +221,13 @@ class MiniCvdQubotDriver:
             raise ValueError("Relative moves require a current machine position")
         words = []
         for axis, value in zip(FRAME.axes, coordinates):
-            if value is None:
+            if value is None or isnan(value):
                 continue
             low, high = FRAME.hardware_limits[axis]
             target = value + position[axis] if relative else value
             if not isfinite(target) or not low <= target <= high:
                 raise ValueError(f"{axis} target {target} is outside [{low}, {high}] mm")
             words.append(f"{axis}{value:.9f}")
-        if not words:
-            raise ValueError("Specify at least one axis")
         return words
 
     def _machine_position(self, timeout: float) -> Position:
@@ -199,19 +246,49 @@ class MiniCvdQubotDriver:
             raise ValueError("Feed must be positive and finite")
         return f"F{feed:.9f}"
 
-    def _move(self, kind: str, x, y, z, feed, timeout: float, *, relative: bool | None = None) -> dict:
+    def _move(
+        self, kind: str, x, y, z, feed, timeout: float, *,
+        relative: bool | None = None, z_safe: float = DEFAULT_Z_CLEARANCE,
+    ) -> dict:
         with self._lock:
             self._require_homed()
             position = self._machine_position(timeout)
             if relative is None:
                 relative = not self._absolute
             axes = self._axis_words((x, y, z), relative=relative, position=position)
-            words = ["G91 G21" if relative else "G90 G21 G53", kind, *axes]
-            if feed is not None:
-                words.append(self._feed_word(feed))
-            response = self._checked(" ".join(words), timeout)
-            self._absolute = not relative
-            return {"response": response, "status": self._wait_idle(timeout)}
+            feed_word = self._feed_word(feed) if feed is not None and not isnan(feed) else None
+            if not axes:
+                if kind != "G1" or feed_word is None:
+                    raise ValueError("Specify at least one axis")
+                response = self._checked(feed_word, timeout)
+                return {"response": response, "status": self._wait_idle(timeout)}
+            horizontal = [axis for axis in axes if axis.startswith(("X", "Y"))]
+            segments = [axes]
+            if horizontal:
+                clearance = self._axis_words((None, None, z_safe), relative=False)
+                if not clearance:
+                    raise ValueError("Specify a valid Z clearance height")
+                has_target_z = any(axis.startswith("Z") for axis in axes)
+                target_z = (position.z + z if relative else z) if has_target_z else position.z
+                travel_z = max(position.z, z_safe)
+                segments = []
+                if travel_z > position.z:
+                    lift = travel_z - position.z if relative else travel_z
+                    segments.append([f"Z{lift:.9f}"])
+                segments.append(horizontal)
+                if target_z != travel_z:
+                    final_z = target_z - travel_z if relative else target_z
+                    segments.append([f"Z{final_z:.9f}"])
+
+            mode = "G91 G21" if relative else "G90 G21 G53"
+            for segment in segments:
+                words = [mode, kind, *segment]
+                if feed_word is not None:
+                    words.append(feed_word)
+                response = self._checked(" ".join(words), timeout)
+                self._absolute = not relative
+                status = self._wait_idle(timeout)
+            return {"response": response, "status": status}
 
     @machine_state
     def snapshot(self) -> dict:
@@ -233,7 +310,13 @@ class MiniCvdQubotDriver:
     def get_status(self) -> dict:
         """Read and parse the current GRBL state and machine position."""
         with self._lock:
-            return self._read_status()
+            if not self._gantry.is_connected:
+                return {"state": "Disconnected"}
+            try:
+                return self._read_status()
+            except (RuntimeError, TimeoutError, ValueError) as exc:
+                self._last_status = {"state": "Unknown", "error": str(exc)}
+                return self._last_status
 
     @tlm_stream(interval=2.0, name="status")
     def status_stream(self) -> dict | None:
@@ -251,6 +334,8 @@ class MiniCvdQubotDriver:
             self._verify_gantry_configuration()
             self._checked("$H", timeout)
             status = self._wait_idle(timeout)
+            if self._rapid_half_speed:
+                self.rapid_override_half()
             self._homed = True
             return status
 
@@ -298,14 +383,26 @@ class MiniCvdQubotDriver:
 
     @command
     @safety(summary="Jogs Qubot axes immediately.", hazards=["collision", "pinch"], requires="The machine must be homed and remain under operator observation.", forbidden_when="Do not jog with an obstructed workspace.", confirm=True)
-    def jog(self, x: float | None = None, y: float | None = None, z: float | None = None, feed: float = 100.0, relative: bool = True, timeout: float = 15.0) -> str:
+    def jog(self, x: float | None = None, y: float | None = None, z: float | None = None, feed: float = 100.0, relative: bool = True, timeout: float = 15.0, inches: bool = False, machine: bool | None = None) -> str:
         """Run one validated jog command."""
         with self._lock:
             self._require_homed()
-            position = self._machine_position(timeout)
-            axes = self._axis_words((x, y, z), relative=relative, position=position)
+            if relative and machine is True:
+                raise ValueError("machine-coordinate jogs must be absolute")
+            status = self._wait_idle(timeout)
+            position = self._position_from_status(status)
+            scale = 25.4 if inches else 1.0
+            coordinates = tuple(value * scale if value is not None else None for value in (x, y, z))
+            if not relative and machine is False:
+                offset = status.get("WCO")
+                if not isinstance(offset, list) or len(offset) != 3 or not all(map(isfinite, offset)):
+                    raise RuntimeError("GRBL did not report a valid work coordinate offset")
+                coordinates = tuple(value + origin if value is not None else None for value, origin in zip(coordinates, offset))
+            axes = self._axis_words(coordinates, relative=relative, position=position)
+            if not axes:
+                raise ValueError("Specify at least one axis")
             mode = "G91 G21" if relative else "G90 G21 G53"
-            return self._checked(" ".join([f"$J={mode}", *axes, self._feed_word(feed)]), timeout)
+            return self._checked(" ".join([f"$J={mode}", *axes, self._feed_word(feed * scale)]), timeout)
 
     @command
     def jog_cancel(self) -> bool:
@@ -342,6 +439,126 @@ class MiniCvdQubotDriver:
         return True
 
     @command
+    def safety_door(self) -> bool:
+        """Request the GRBL safety-door hold."""
+        self._gantry.send_realtime(b"\x84")
+        return True
+
+    @command
+    @safety(summary="Resets GRBL and clears its alarm.", hazards=["loss of position"], confirm=True)
+    def clear_and_reset(self) -> str:
+        with self._lock:
+            self.soft_reset()
+            time.sleep(1.0)
+            return self.clear_alarm()
+
+    @command
+    @safety(summary="Toggles GRBL command-check mode.", hazards=["unexpected controller state"], confirm=True)
+    def toggle_check_mode(self) -> str:
+        with self._lock:
+            self._homed = False
+            return self._checked("$C")
+
+    @command
+    @safety(summary="Puts GRBL into sleep and disables the steppers.", hazards=["loss of position"], requires="Park the gantry safely before sleeping.", confirm=True)
+    def sleep_mode(self) -> str:
+        with self._lock:
+            self._wait_idle(15.0)
+            self._homed = False
+            return self._checked("$SLP")
+
+    def _send_override(self, code: int) -> bool:
+        self._gantry.send_realtime(bytes((code,)))
+        return True
+
+    @command
+    @safety(summary="Feed override reset.", hazards=["unexpected machine behavior"], confirm=True)
+    def feed_override_reset(self) -> bool:
+        return self._send_override(0x90)
+
+    @command
+    @safety(summary="Feed override increase 10.", hazards=["unexpected machine behavior"], confirm=True)
+    def feed_override_increase_10(self) -> bool:
+        return self._send_override(0x91)
+
+    @command
+    @safety(summary="Feed override decrease 10.", hazards=["unexpected machine behavior"], confirm=True)
+    def feed_override_decrease_10(self) -> bool:
+        return self._send_override(0x92)
+
+    @command
+    @safety(summary="Feed override increase 1.", hazards=["unexpected machine behavior"], confirm=True)
+    def feed_override_increase_1(self) -> bool:
+        return self._send_override(0x93)
+
+    @command
+    @safety(summary="Feed override decrease 1.", hazards=["unexpected machine behavior"], confirm=True)
+    def feed_override_decrease_1(self) -> bool:
+        return self._send_override(0x94)
+
+    @command
+    @safety(summary="Rapid override full.", hazards=["unexpected machine behavior"], confirm=True)
+    def rapid_override_full(self) -> bool:
+        return self._send_override(0x95)
+
+    @command
+    @safety(summary="Rapid override half.", hazards=["unexpected machine behavior"], confirm=True)
+    def rapid_override_half(self) -> bool:
+        return self._send_override(0x96)
+
+    @command
+    @safety(summary="Rapid override quarter.", hazards=["unexpected machine behavior"], confirm=True)
+    def rapid_override_quarter(self) -> bool:
+        return self._send_override(0x97)
+
+    @command
+    @safety(summary="Spindle override reset.", hazards=["unexpected machine behavior"], confirm=True)
+    def spindle_override_reset(self) -> bool:
+        return self._send_override(0x99)
+
+    @command
+    @safety(summary="Spindle override increase 10.", hazards=["unexpected machine behavior"], confirm=True)
+    def spindle_override_increase_10(self) -> bool:
+        return self._send_override(0x9A)
+
+    @command
+    @safety(summary="Spindle override decrease 10.", hazards=["unexpected machine behavior"], confirm=True)
+    def spindle_override_decrease_10(self) -> bool:
+        return self._send_override(0x9B)
+
+    @command
+    @safety(summary="Spindle override increase 1.", hazards=["unexpected machine behavior"], confirm=True)
+    def spindle_override_increase_1(self) -> bool:
+        return self._send_override(0x9C)
+
+    @command
+    @safety(summary="Spindle override decrease 1.", hazards=["unexpected machine behavior"], confirm=True)
+    def spindle_override_decrease_1(self) -> bool:
+        return self._send_override(0x9D)
+
+    @command
+    @safety(summary="Toggle spindle stop.", hazards=["unexpected machine behavior"], confirm=True)
+    def toggle_spindle_stop(self) -> bool:
+        return self._send_override(0x9E)
+
+    @command
+    @safety(summary="Toggle flood coolant.", hazards=["unexpected machine behavior"], confirm=True)
+    def toggle_flood_coolant(self) -> bool:
+        return self._send_override(0xA0)
+
+    @command
+    @safety(summary="Toggle mist coolant.", hazards=["unexpected machine behavior"], confirm=True)
+    def toggle_mist_coolant(self) -> bool:
+        return self._send_override(0xA1)
+
+    @command
+    def get_configured_positions(self) -> list[dict]:
+        return [
+            {"slot": slot, "well": well, "x": pose.x, "y": pose.y, "z": pose.z}
+            for (slot, well), pose in self._positions.items()
+        ]
+
+    @command
     def list_labware(self) -> dict:
         """List labware definitions available to the edge and their well labels."""
         return get_available_labware([LABWARE_DIR])
@@ -363,23 +580,15 @@ class MiniCvdQubotDriver:
         return {"x": position.x, "y": position.y, "z": position.z}
 
     @command
-    @safety(summary="Moves Qubot through a three-segment approach to a taught position.", hazards=["collision", "pinch"], requires="The machine must be homed and taught positions must match current fixtures.", forbidden_when="Do not use after fixture changes without revalidation.", confirm=True)
-    def go_to_configured_position(self, slot: str, well: str, z_safe: float = -50.0, timeout: float = 30.0) -> dict:
+    @safety(summary="Moves Qubot to a taught position, retracting Z only when below clearance.", hazards=["collision", "pinch"], requires="The machine must be homed and taught positions must match current fixtures.", forbidden_when="Do not use after fixture changes without revalidation.", confirm=True)
+    def go_to_configured_position(self, slot: str, well: str, z_safe: float = DEFAULT_Z_CLEARANCE, timeout: float = 30.0) -> dict:
         """Move to a taught Slot and Well with a safe-Z approach."""
         position = get_position(self._positions, slot, well)
-        with self._lock:
-            self._require_homed()
-            segments = [
-                self._axis_words((None, None, z_safe), relative=False),
-                self._axis_words((position.x, position.y, None), relative=False),
-                self._axis_words((None, None, position.z), relative=False),
-            ]
-            self._wait_idle(timeout)
-            for axes in segments:
-                self._checked(" ".join(["G90 G21 G53 G0", *axes]), timeout)
-                self._absolute = True
-                status = self._wait_idle(timeout)
-            return status
+        result = self._move(
+            "G0", position.x, position.y, position.z, None, timeout,
+            relative=False, z_safe=z_safe,
+        )
+        return result["status"]
 
     @command
     def get_settings(self) -> dict:
@@ -414,14 +623,84 @@ class MiniCvdQubotDriver:
             return parse_gcode_params(self._checked("$#"))
 
     @command
+    def get_travel_limits(self) -> dict:
+        """Return calibrated machine-coordinate bounds and controller travel in mm."""
+        settings = self.get_settings()
+        return {
+            axis: {"min": low, "max": high, "controller_max_travel": settings[str(number)]}
+            for number, (axis, (low, high)) in enumerate(FRAME.hardware_limits.items(), start=130)
+        }
+
+    @command
+    @safety(summary="Changes GRBL soft-limit enforcement.", hazards=["unexpected motion"], confirm=True)
+    def set_soft_limits(self, enable: bool) -> str:
+        return self.set_setting(20, int(enable))
+
+    @command
+    def get_build_info(self) -> str:
+        with self._lock:
+            return self._checked("$I")
+
+    @command
+    @safety(summary="Changes persistent GRBL build information.", hazards=["configuration change"], confirm=True)
+    def set_build_info(self, info: str) -> str:
+        if len(info) >= 80:
+            raise ValueError("Build information must be shorter than 80 characters")
+        if any(not " " <= char <= "~" for char in info):
+            raise ValueError("Build information must be one ASCII line")
+        with self._lock:
+            self._homed = False
+            return self._checked(f"$I={info}")
+
+    @command
+    def get_startup_blocks(self) -> dict:
+        with self._lock:
+            response = self._checked("$N")
+            return {index: line.rstrip("\r") for index, line in re.findall(r"^\$N(\d+)=(.*)$", response, re.M)}
+
+    @command
+    @safety(summary="Changes a persistent GRBL startup mode block.", hazards=["configuration change"], confirm=True)
+    def set_startup_block(self, index: int, line: str) -> str:
+        if index not in (0, 1):
+            raise ValueError("startup block index must be 0 or 1")
+        if not re.fullmatch(r"(?:[ \t]*G(?:17|18|19|20|21|54|55|56|57|58|59|90|91|93|94))*[ \t]*", line, re.I):
+            raise ValueError("startup blocks accept only supported non-motion G-code modes")
+        with self._lock:
+            self._homed = False
+            return self._checked(f"$N{index}={line}")
+
+    def _restore(self, line: str) -> str:
+        with self._lock:
+            self._wait_idle(15.0)
+            self._homed = False
+            self._absolute = True
+            return self._checked(line)
+
+    @command
+    @safety(summary="Restore settings on the GRBL controller.", hazards=["configuration change", "loss of position"], confirm=True)
+    def restore_settings(self) -> str:
+        return self._restore("$RST=$")
+
+    @command
+    @safety(summary="Restore params on the GRBL controller.", hazards=["configuration change", "loss of position"], confirm=True)
+    def restore_params(self) -> str:
+        return self._restore("$RST=#")
+
+    @command
+    @safety(summary="Restore all on the GRBL controller.", hazards=["configuration change", "loss of position"], confirm=True)
+    def restore_all(self) -> str:
+        return self._restore("$RST=*")
+
+    @command
     @safety(summary="Sends unrestricted G-code to Qubot.", hazards=["collision", "configuration change", "unexpected motion"], requires="ALLOW_RAW_GCODE must be enabled and the command independently reviewed.", forbidden_when="Never use raw G-code to bypass homing or travel-limit checks.", confirm=True)
-    def send_gcode(self, line: str, timeout: float = 15.0) -> str:
-        """Send raw G-code only when explicitly enabled in deployment configuration."""
+    def send_gcode(self, line: str, timeout: float = 15.0, read_response: bool = True) -> str:
+        """Send enabled raw G-code, always draining the controller acknowledgement."""
         if not self._allow_raw_gcode:
             raise RuntimeError("raw G-code is disabled; set ALLOW_RAW_GCODE=true only for controlled diagnostics")
         with self._lock:
             self._homed = False
-            return self._checked(line, timeout)
+            response = self._checked(line, timeout)
+            return response if read_response else ""
 
     def _require_pipette(self, *, initialized: bool = False) -> SatoriusController:
         if self._pipette is None:
@@ -429,6 +708,45 @@ class MiniCvdQubotDriver:
         if initialized and not self._pipette_initialized:
             raise RuntimeError("Run pipette_initialize_zero before liquid handling")
         return self._pipette
+
+    @contextmanager
+    def _pipette_operation(self):
+        with self._lock:
+            try:
+                yield
+            except Exception as exc:
+                self._pipette_last_error = str(exc)
+                raise
+
+    @command
+    def pipette_connect(self) -> bool:
+        """Open the configured pipette and verify its resolution."""
+        with self._pipette_operation():
+            pipette = self._require_pipette()
+            self._pipette_initialized = False
+            self._pipette_volume_known = False
+            self._pipette_volume_steps = 0
+            pipette.connect()
+            try:
+                resolution = self._pipette_read("DR")
+                expected_resolution = int(pipette.spec.microliters_per_step * 1000)
+                if int(resolution) != expected_resolution:
+                    raise RuntimeError(f"Unexpected rLine resolution {resolution} nL/step")
+            except Exception:
+                pipette.disconnect()
+                raise
+        return True
+
+    @command
+    def pipette_disconnect(self) -> bool:
+        with self._pipette_operation():
+            pipette = self._require_pipette()
+            self._pipette_initialized = False
+            self._pipette_volume_known = False
+            self._pipette_volume_steps = 0
+            if pipette.is_connected:
+                pipette.disconnect()
+        return True
 
     def _pipette_read(self, command: str) -> str:
         response = self._require_pipette().execute(command)
@@ -453,39 +771,71 @@ class MiniCvdQubotDriver:
         raise TimeoutError(f"rLine {command} did not finish")
 
     def _pipette_transfer(self, command: str, steps: int) -> bool:
-        with self._lock:
+        with self._pipette_operation():
             pipette = self._require_pipette(initialized=True)
+            if not self._pipette_volume_known:
+                raise RuntimeError("Pipette contents are unknown; run pipette_initialize_zero before liquid handling")
             if steps < 2:
                 raise ValueError("Pipette transfer requires at least two steps")
             capacity = int(pipette.spec.maximum_volume_ul / pipette.spec.microliters_per_step)
             delta = steps if command == "RI" else -steps
             resulting_steps = self._pipette_volume_steps + delta
+            home = pipette.spec.home_position
             if not 0 <= resulting_steps <= capacity:
                 raise ValueError("Transfer exceeds rLine capacity or tracked contents")
             try:
+                self._verify_pipette_position(pipette, home + self._pipette_volume_steps)
+                if command == "RO":
+                    self.pipette_set_outward_speed(1)
                 self._pipette_drive(command, steps)
+                if command == "RO" and resulting_steps == 0:
+                    self._verify_pipette_position(pipette, home, tolerance=1)
+                    errors = int(self._pipette_read("DE"))
+                    if errors:
+                        raise RuntimeError(f"rLine dispense failed with error flags {errors}")
+                    self._pipette_drive("RB", home)
+                    errors = int(self._pipette_read("DE"))
+                    if errors:
+                        raise RuntimeError(f"rLine blowout failed with error flags {errors}")
+                    self._verify_pipette_position(pipette, home)
+                else:
+                    self._verify_pipette_position(pipette, home + resulting_steps)
             except BaseException:
                 self._pipette_initialized = False
+                self._pipette_volume_known = False
                 raise
             self._pipette_volume_steps = resulting_steps
         return True
 
+    @staticmethod
+    def _verify_pipette_position(
+        pipette: SatoriusController, expected: int, *, tolerance: int = 0,
+    ) -> None:
+        actual = pipette.get_position()
+        if abs(actual - expected) > tolerance:
+            raise RuntimeError(f"rLine piston reported step {actual}, expected {expected}")
+
     @command
     @safety(
-        summary="Initializes the pipette piston zero position.",
+        summary="Zeros the pipette piston and moves it to its liquid-handling home.",
         hazards=["mechanical motion"],
         requires="No pipette tip may be attached.",
         forbidden_when="Never initialize zero with a tip attached.",
         confirm=True,
     )
     def pipette_initialize_zero(self) -> bool:
-        with self._lock:
+        with self._pipette_operation():
             self._pipette_initialized = False
+            self._pipette_volume_known = False
+            pipette = self._require_pipette()
             self._pipette_drive("RZ")
+            self._pipette_drive("RP", pipette.spec.home_position)
+            self._verify_pipette_position(pipette, pipette.spec.home_position)
             errors = int(self._pipette_read("DE"))
             if errors:
                 raise RuntimeError(f"rLine initialization failed with error flags {errors}")
             self._pipette_volume_steps = 0
+            self._pipette_volume_known = True
             self._pipette_initialized = True
         return True
 
@@ -495,13 +845,85 @@ class MiniCvdQubotDriver:
         return self._pipette_transfer("RI", steps)
 
     @command
-    @safety(summary="Moves the pipette piston outward.", hazards=["liquid dispense"], requires="A destination vessel must be correctly positioned.", forbidden_when="Do not dispense outside a compatible destination.", confirm=True)
+    @safety(summary="Dispenses liquid, then runs a blowout when emptying the tip.", hazards=["liquid dispense"], requires="A destination vessel must be correctly positioned.", forbidden_when="Do not dispense outside a compatible destination.", confirm=True)
     def pipette_dispense_steps(self, steps: int) -> bool:
         return self._pipette_transfer("RO", steps)
 
+    def _pipette_service_motion(self, code: str, position: int | None = None) -> bool:
+        with self._pipette_operation():
+            pipette = self._require_pipette(initialized=True)
+            if position is not None and not 0 <= position <= pipette.spec.max_position:
+                raise ValueError(f"Pipette position must be between 0 and {pipette.spec.max_position} steps")
+            # Service moves can change piston position outside the tracked transfers.
+            self._pipette_volume_known = False
+            try:
+                self._pipette_drive(code, position)
+            except BaseException:
+                self._pipette_initialized = False
+                raise
+        return True
+
+    @command
+    @safety(summary="Moves the pipette piston to an absolute step position.", hazards=["liquid transfer", "mechanical motion"], confirm=True)
+    def pipette_move_to_position(self, position: int) -> bool:
+        return self._pipette_service_motion("RP", position)
+
+    @command
+    @safety(summary="Ejects the pipette tip.", hazards=["tip release"], requires="Place the tip over a suitable waste vessel.", confirm=True)
+    def pipette_eject_tip(self) -> bool:
+        return self._pipette_service_motion("RE")
+
+    @command
+    @safety(summary="Ejects the tip and moves the piston to the requested return position.", hazards=["tip release", "mechanical motion"], requires="Place the tip over a suitable waste vessel.", confirm=True)
+    def pipette_eject_tip_and_return(self, position: int) -> bool:
+        return self._pipette_service_motion("RE", position)
+
+    @command
+    @safety(summary="Blows out the pipette tip.", hazards=["liquid discharge"], requires="Place the tip over a suitable destination.", confirm=True)
+    def pipette_blow_out(self) -> bool:
+        return self._pipette_service_motion("RB")
+
+    @command
+    @safety(summary="Blows out the pipette tip using the supplied step argument.", hazards=["liquid discharge"], requires="Place the tip over a suitable destination.", confirm=True)
+    def pipette_blow_out_steps(self, steps: int) -> bool:
+        if steps <= 0:
+            raise ValueError("blow-out steps must be positive")
+        return self._pipette_service_motion("RB", steps)
+
+    def _set_pipette_speed(self, code: str, level: int) -> bool:
+        with self._pipette_operation():
+            if not 1 <= level <= 6:
+                raise ValueError("Pipette speed level must be between 1 and 6")
+            response = self._require_pipette().execute(code, value=str(level))
+            if response.lower().lstrip("\x01") != "1ok":
+                raise RuntimeError(f"Invalid rLine {code} acknowledgement: {response!r}")
+        return True
+
+    @command
+    def pipette_set_inward_speed(self, level: int) -> bool:
+        return self._set_pipette_speed("SI", level)
+
+    @command
+    def pipette_set_outward_speed(self, level: int) -> bool:
+        return self._set_pipette_speed("SO", level)
+
+    @command
+    def pipette_get_position(self) -> int:
+        with self._pipette_operation():
+            return self._require_pipette().get_position()
+
+    @command
+    def pipette_get_errors(self) -> int:
+        with self._pipette_operation():
+            return int(self._pipette_read("DE"))
+
+    @command
+    def pipette_get_last_error(self) -> str:
+        return self._pipette_last_error
+
     @command
     def pipette_status(self) -> dict:
-        with self._lock:
+        with self._pipette_operation():
             pipette = self._require_pipette()
             status = int(self._pipette_read("DS"))
             errors = int(self._pipette_read("DE"))
@@ -510,10 +932,21 @@ class MiniCvdQubotDriver:
                 "message": self._pipette_status_message(status),
                 "ready": status == 0,
                 "errors": errors,
+                "error_message": self._pipette_error_message(errors),
                 "position": pipette.get_position(),
                 "model": pipette.get_model(),
                 "microliters_per_step": pipette.spec.microliters_per_step,
             }
+
+    @staticmethod
+    def _pipette_error_message(errors: int) -> str:
+        if errors == 0:
+            return "no error"
+        flags = {1: "drive jam", 2: "overrun", 128: "reset required"}
+        messages = [message for bit, message in flags.items() if errors & bit]
+        if unknown := errors & ~0x83:
+            messages.append(f"unknown bits 0x{unknown:02X}")
+        return ", ".join(messages)
 
     @staticmethod
     def _pipette_status_message(status: int) -> str:
@@ -534,6 +967,7 @@ class MiniCvdQubotDriver:
     def shutdown(self) -> bool:
         with self._lock:
             self._pipette_initialized = False
+            self._pipette_volume_known = False
             self._homed = False
             try:
                 if self._pipette is not None and self._pipette.is_connected:

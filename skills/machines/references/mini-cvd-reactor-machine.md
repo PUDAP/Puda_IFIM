@@ -20,7 +20,7 @@ Use this reference for `machine_id: "mini-cvd-reactor"`.
 
 ## Status and command example
 
-AIBUS temperature controllers use COM6. The MFC and solenoid bus uses COM5. Health publishes every 5 seconds, and temperature and gas flow every 2 seconds.
+AIBUS temperature controllers use COM6. The MFC and solenoid bus uses COM5. Health publishes every 5 seconds, and temperature and gas flow every 2 seconds. A sample may omit failed channels or zones.
 
 ```json
 {

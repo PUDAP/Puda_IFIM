@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import json
+import logging
 import threading
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from puda import command, machine_state, safety, tlm_stream
 
 from reactor_core import AibusDevice, MfcSerialDevice, TemperatureController
+
+
+logger = logging.getLogger(__name__)
 
 
 class MiniCvdReactorDriver:
@@ -49,6 +54,7 @@ class MiniCvdReactorDriver:
         self._temperature_limit = 1100.0 if allow_unstable_temperature else 1050.0
         self._allow_raw_register_write = allow_raw_register_write
         self._lock = threading.RLock()
+        self._telemetry_errors: dict[tuple[str, str], str] = {}
         if auto_connect:
             self.connect()
 
@@ -119,10 +125,26 @@ class MiniCvdReactorDriver:
 
     @tlm_stream(interval=2.0, name="gas_flow")
     def gas_flow_stream(self) -> dict | None:
-        try:
-            return self.get_gas_flow_rates()
-        except Exception:
-            return None
+        """Publish the gas channels that returned readings this poll."""
+        return self._sample_readings("gas_flow", self._channels, self.get_channel_status)
+
+    def _sample_readings(
+        self, stream: str, names: Iterable[str], read: Callable[[str], dict]
+    ) -> dict | None:
+        readings = {}
+        for name in names:
+            key = (stream, name)
+            try:
+                readings[name] = read(name)
+            except Exception as exc:
+                error = f"{type(exc).__name__}: {exc}"
+                if self._telemetry_errors.get(key) != error:
+                    self._telemetry_errors[key] = error
+                    logger.warning("%s telemetry read failed for %s: %s", stream, name, error)
+            else:
+                if self._telemetry_errors.pop(key, None) is not None:
+                    logger.info("%s telemetry read recovered for %s", stream, name)
+        return readings or None
 
     @command
     @safety(
@@ -192,10 +214,8 @@ class MiniCvdReactorDriver:
 
     @tlm_stream(interval=2.0, name="temperature")
     def temperature_stream(self) -> dict | None:
-        try:
-            return self.get_zone_temperatures()
-        except Exception:
-            return None
+        """Publish the temperature zones that returned readings this poll."""
+        return self._sample_readings("temperature", self._zones, self.get_zone_status)
 
     @command
     @safety(

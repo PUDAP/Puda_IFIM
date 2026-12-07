@@ -44,6 +44,10 @@ At startup the edge:
 
 ## Temperature program completion
 
+The `temperature` and `gas_flow` streams publish the zones or channels
+that returned readings on each poll. If every read in a stream fails, that
+poll produces no sample. The edge logs changed read errors and recoveries.
+
 The final ramp reaches the last recipe temperature. The controller then
 executes a program stop so the reactor cools passively. Before deploying,
 verify that the installed firmware interprets program time `-121.0` as STOP

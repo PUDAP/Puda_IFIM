@@ -223,7 +223,7 @@ ready. Record each layer independently:
 | Machine | Authorized command plus independent verification | `NOT_STARTED` |
 | Labware | Dated frames, tolerances, and verifier | `NOT_STARTED` |
 
-Update the [deployment record](deployment/records/2026-12-01-puda-feature-coverage.md)
+Update the [deployment record](deployment/records/2026-12-03-edge-deployment.md)
 as evidence is collected. Do not mark the deployment complete until every
 applicable gate passes.
 
@@ -277,4 +277,4 @@ known.
 - [PUDA Python edge template](https://github.com/PUDAP/edge-python-template)
 - [Machine integration map](docs/machine-integration-map.md)
 - [Edge file architecture](docs/edge-file-architecture.md)
-- [Latest deployment record](deployment/records/2026-12-01-puda-feature-coverage.md)
+- [December 3 edge deployment record](deployment/records/2026-12-03-edge-deployment.md)

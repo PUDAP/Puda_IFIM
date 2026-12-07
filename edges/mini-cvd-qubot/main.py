@@ -21,6 +21,8 @@ class Config(BaseSettings):
     qubot_port: str
     qubot_baudrate: int
     qubot_home_on_startup: bool = False
+    qubot_rapid_half_speed: bool = False
+    pipette_initialize_on_startup: bool = False
     pipette_port: str
     pipette_baudrate: int
     pipette_address: str
@@ -45,6 +47,7 @@ async def run() -> None:
         config.positions_file,
         config.allow_raw_gcode,
         home_on_startup=config.qubot_home_on_startup,
+        rapid_half_speed=config.qubot_rapid_half_speed,
         pipette_port=config.pipette_port,
         pipette_baudrate=config.pipette_baudrate,
         pipette_address=config.pipette_address,
@@ -52,6 +55,9 @@ async def run() -> None:
         pipette_timeout=config.pipette_timeout,
     )
     try:
+        if config.pipette_initialize_on_startup:
+            logger.info("Initializing the rLine pipette before connecting to PUDA")
+            driver.pipette_initialize_zero()
         client = EdgeNatsClient(servers=config.nats_server_list, machine_id=config.machine_id, ca_file=config.puda_nats_ca, e2e_key_file=config.puda_e2e_key_file)
         runner = EdgeRunner(nats_client=client, machine_driver=driver)
         await runner.connect()

@@ -1,10 +1,13 @@
+import asyncio
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
+from puda import EdgeNatsClient, EdgeRunner
 
 from driver import MiniCvdReactorDriver
 from reactor_core.aibus import AibusDevice, AibusResponse
-from reactor_core.mfc import MfcSerialDevice
+from reactor_core.mfc import FlowReading, MfcSerialDevice
 from reactor_core.temperature import TemperatureController
 
 
@@ -78,6 +81,57 @@ def make_driver():
         temperature=temperature,
         auto_connect=False,
     )
+
+
+def test_edge_publishes_available_temperature_and_flow_readings(monkeypatch, caplog):
+    driver = make_driver()
+    read_parameter = driver._aibus.read_parameter
+
+    def read_zone(parameter, address):
+        if address == 1:
+            raise TimeoutError("zone read timed out")
+        return read_parameter(parameter, address)
+
+    def read_flow(channel):
+        if channel == "mfc1":
+            raise TimeoutError("flow read timed out")
+        return FlowReading(sccm=12.5, status="Normal")
+
+    monkeypatch.setattr(driver._aibus, "read_parameter", read_zone)
+    monkeypatch.setattr(driver._mfc, "read_flow", read_flow, raising=False)
+    client = EdgeNatsClient(servers=["nats://localhost:4222"], machine_id="mini-cvd-reactor")
+    client.nc = object()
+    published = {}
+
+    async def exercise_runner():
+        ready = asyncio.Event()
+
+        async def publish(name, data):
+            published[name] = data
+            if {"temperature", "gas_flow", "health"} <= published.keys():
+                ready.set()
+
+        client.publish_tlm_stream = AsyncMock(side_effect=publish)
+        runner = EdgeRunner(nats_client=client, machine_driver=driver)
+        assert {name: spec.interval for name, _, spec in runner.tlm_streams} == {
+            "temperature": 2.0,
+            "gas_flow": 2.0,
+            "health": 5.0,
+        }
+        runner._start_tlm_streams()
+        try:
+            await asyncio.wait_for(ready.wait(), timeout=3)
+        finally:
+            await runner._stop_tlm_streams()
+
+    asyncio.run(exercise_runner())
+
+    assert set(published["temperature"]) == {"zoneB"}
+    assert published["temperature"]["zoneB"]["actualTemperature"] == 25.0
+    assert set(published["gas_flow"]) == {"mfc2", "mfc3"}
+    assert published["gas_flow"]["mfc2"]["actualFlowRate"] == 12.5
+    assert "temperature telemetry read failed for zoneA" in caplog.text
+    assert "gas_flow telemetry read failed for mfc1" in caplog.text
 
 
 def test_flow_rate_is_checked_before_serial_write():

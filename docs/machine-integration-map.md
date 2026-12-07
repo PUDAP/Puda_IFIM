@@ -49,9 +49,11 @@ force, stability, alarm status, and error flags.
 The rLine pipette is the Qubot end effector. Its framed serial connection on
 COM8 provides `pipette_status`, `pipette_initialize_zero`,
 `pipette_aspirate_steps`, and `pipette_dispense_steps` on `mini-cvd-qubot`.
-Opening the pipette port leaves the piston stationary. Zeroing is an explicit
-confirmation-gated command with the tip removed. Aspiration and dispensing
-require successful zero initialization in the current edge session.
+Opening the pipette port leaves the piston stationary. The PC 102 configuration
+observed on December 3 enables gantry homing, 50% rapid override, and pipette
+zeroing at startup. Clear the gantry travel area and remove the pipette tip
+before restarting with these settings. Aspiration and dispensing require
+successful zeroing and a known volume in the current session.
 
 Direct transport: GRBL serial on COM4 at 115200 baud. The five former feature
 groups map to connection/status, real-time controls, motion and taught
@@ -67,6 +69,9 @@ local C# REST service has been removed.
 | MFC channels `mfc1` H2 20 sccm, `mfc2` Ar 200 sccm, `mfc3` N2 200 sccm | Status, setpoint, open, close, close all. The upstream on/off solenoids cannot restore PID valve control. |
 | Temperature zones `zoneA`, `zoneB` | Status, temperature program, start, stop, hold, heating state, register read/write |
 | Reactor safety | Health and emergency stop |
+
+Temperature and gas flow telemetry publish the successful zone or channel
+readings from each poll.
 
 Startup opens both ports, reads each zone's AIBUS `dPt` scale, switches all
 MFCs to digital control, and queries device full scales. A failed full-scale
@@ -84,6 +89,10 @@ The four former feature definitions describe one robot:
 | Motion | Move TCP 30003 for joint, linear, relative, and taught-position motion |
 | Feedback | Binary feed TCP 30004 for robot mode, enable state, pose, and joints |
 | I/O | Dashboard TCP 29999 for digital, tool, and analog outputs |
+
+Any host running the Dobot edge needs direct TCP reachability to all three
+robot ports. PC 101 is the documented host. During December 3 checks, PC 102
+could reach NATS but could not reach the robot.
 
 Startup opens TCP connections only. Motion is blocked until
 `initialize_robot` succeeds in the current edge session.

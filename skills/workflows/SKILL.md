@@ -5,15 +5,15 @@ description: Plan and validate IFIM Mini CVD workflows across PUDA edges, includ
 
 # IFIM PUDA Workflows
 
-Use this skill to turn an operator-approved IFIM job into ordered PUDA steps. The measurement and transfer sequence is the main workflow. Liquid preparation, powder dosing, and reactor processing are separately selected phases.
+Use this skill to turn an operator-approved IFIM job into ordered PUDA steps. The MAT-GDT workflow references are in [MAT-GDT workflow](<MAT-GDT workflow>). The measurement and transfer sequence is the main workflow. Liquid preparation, powder dosing, and reactor processing are separately selected phases.
 
 ## Choose the phase
 
 | Phase | Reference |
 | --- | --- |
-| Qubot liquid handling, loader positioning, and dispenser dosing | [Sample preparation](references/sample-preparation.md) |
-| Reactor treatment and loader handoff | [Reactor processing](references/reactor-processing.md) |
-| Dobot transfer, photoluminescence acquisition, and sample return | [Transfer and measurement](references/transfer-and-measurement.md) |
+| Qubot liquid handling, loader positioning, and dispenser dosing | [Sample preparation](<MAT-GDT workflow/sample-preparation.md>) |
+| Reactor treatment and loader handoff | [Reactor processing](<MAT-GDT workflow/reactor-processing.md>) |
+| Dobot transfer, photoluminescence acquisition, and sample return | [Transfer and measurement](<MAT-GDT workflow/transfer-and-measurement.md>) |
 
 ## Plan, verify, and record
 

@@ -6,7 +6,16 @@ if not exist ".env" (
     popd
     exit /b 1
 )
-call uv run main.py
+where uv.exe >nul 2>&1
+if errorlevel 1 (
+    if not exist "%USERPROFILE%\.local\bin\uv.exe" (
+        >&2 echo uv.exe was not found. Install uv or add it to PATH.
+        popd
+        exit /b 1
+    )
+    set "PATH=%USERPROFILE%\.local\bin;%PATH%"
+)
+uv.exe run main.py
 set "edge_exit_code=%errorlevel%"
 popd
 exit /b %edge_exit_code%

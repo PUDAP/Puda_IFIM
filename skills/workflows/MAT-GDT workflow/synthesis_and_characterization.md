@@ -15,9 +15,9 @@ The Dobot parameter is `z_safe`. Use `z_safe=40` for every Dobot move, including
 
 ## Substrate loading
 
-1. Move `dobot-mg400` with `dobot-mg400.go_to_configured_position(slot="Wafer", well="A1", z_safe=40)`, grip, and confirm the hold.
-2. Move `dobot-mg400` with `dobot-mg400.go_to_configured_position(slot="CVD", well="A1", z_safe=40)`, release, and confirm placement.
-3. Move `dobot-mg400` with `dobot-mg400.go_to_configured_position(slot="Home", well="A1", z_safe=40)` and confirm the arm is clear.
+1. Move `dobot-mg400` with `dobot-mg400.go_to_configured_position(slot="Wafer", well="A1", z_safe=40)`. At `Wafer/A1`, activate the vacuum pickup with `set_digital_output(index=1, status, immediate=true)` and confirm the substrate is held before leaving.
+2. Move `dobot-mg400` with `dobot-mg400.go_to_configured_position(slot="CVD", well="A1", z_safe=40)`. At `CVD/A1`, drop the vacuum with `set_digital_output(index=1, status, immediate=true)` and confirm the substrate is in the reactor before leaving.
+3. Move `dobot-mg400` with `dobot-mg400.go_to_configured_position(slot="Home", well="A1", z_safe=40)`. Leave the vacuum dropped and confirm the arm is clear.
 
 ## Precursor loading
 
@@ -39,14 +39,31 @@ The Dobot parameter is `z_safe`. Use `z_safe=40` for every Dobot move, including
 5. `set_flow_rate(channel="mfc2", target_flow_rate=0)`, `close_valve(channel="mfc2")`, and confirm `get_channel_status(channel="mfc2")`.
 6. Move `mini-cvd-loader` with `mini-cvd-loader.go_to_configured_position(slot="Home", axis="Z")` and confirm pickup clearance.
 
-## Transfer, characterization, and return
+## Transfer from CVD to the PL stage
 
-1. `stage_xy_to_catch`. Move `dobot-mg400` with `dobot-mg400.go_to_configured_position(slot="CVD", well="A1", z_safe=40)`, activate the vacuum pickup with `set_digital_output(index=1, status, immediate=true)`, and confirm the hold. Move `dobot-mg400` with `dobot-mg400.go_to_configured_position(slot="PL", well="A1", z_safe=40)`, release the vacuum with the same command, and confirm placement. Move `dobot-mg400` with `dobot-mg400.go_to_configured_position(slot="Home", well="A1", z_safe=40)` and leave the vacuum released. Confirm the arm is clear.
-2. `stage_xy_to_scan`. `lac_move_to(target="WHITE_LIGHT")`, `close_shutter(channel=1)`, `open_shutter(channel=2)`, and confirm `lac_status` and `shutter_status`.
-3. Confirm `led_status.current_setpoint` is the approved current. `switch_led_output(enabled=true)` cannot set 0.15 A. `camera_capture` requires the approved `exposure_ms`. Record `file_path`, then `switch_led_output(enabled=false)`.
-4. `lac_move_to(target="LASER")`, `open_shutter(channel=1)`, `close_shutter(channel=2)`, and confirm the statuses. `spectrometer_measure_once(integration_time_ms=30, averages=5)`. Record `plot_file`, `csv_file`, and `points`.
-5. `close_shutter(channel=1)` and confirm the LED is off. Record `shutter_status` and `led_status`.
-6. `stage_xy_to_catch`. Move `dobot-mg400` with `dobot-mg400.go_to_configured_position(slot="PL", well="A1", z_safe=40)`, activate the vacuum pickup with `set_digital_output(index=1, status, immediate=true)`, and confirm the hold. Move `dobot-mg400` with `dobot-mg400.go_to_configured_position(slot="Wafer", well="A1", z_safe=40)`, release the vacuum with the same command, and confirm placement. Move `dobot-mg400` with `dobot-mg400.go_to_configured_position(slot="Home", well="A1", z_safe=40)` and leave the vacuum released.
-7. Record final custody at `Wafer/A1`, the acquisition paths, and that every machine is clear.
+1. Move `photoluminescence` with `photoluminescence.stage_xy_to_catch` and check the stage before `dobot-mg400` enters the shared space.
+2. Move `dobot-mg400` with `dobot-mg400.go_to_configured_position(slot="CVD", well="A1", z_safe=40)`. At `CVD/A1`, activate the vacuum pickup with `set_digital_output(index=1, status, immediate=true)` and confirm the sample is held before leaving.
+3. Move `dobot-mg400` with `dobot-mg400.go_to_configured_position(slot="PL", well="A1", z_safe=40)`. At `PL/A1`, release the vacuum with `set_digital_output(index=1, status, immediate=true)` and confirm the sample is on the stage before leaving.
+4. Move `dobot-mg400` with `dobot-mg400.go_to_configured_position(slot="Home", well="A1", z_safe=40)`. Leave the vacuum released. Confirm the arm is clear before the stage moves.
 
-On grip loss, an unverified dose, a shutter or LED mismatch, or a reactor alarm, stop the dependent steps. Use `emergency_stop` when the reactor must be stopped. Close both shutters, turn the LED off, and record the last verified sample location and device states before recovery.
+## Optical acquisition
+
+1. Move `photoluminescence` with `photoluminescence.stage_xy_to_scan` only after `dobot-mg400` is clear. `stage_xy_to_catch` and `stage_xy_to_scan` require session homing.
+2. Bright-field imaging: move the light path with `photoluminescence.lac_move_to(target="WHITE_LIGHT")` and confirm `photoluminescence.lac_status`. That alias is 35%. Close the laser path with `photoluminescence.close_shutter(channel=1)` and open the imaging path with `photoluminescence.open_shutter(channel=2)`. Confirm both with `photoluminescence.shutter_status(channel=1)` and `photoluminescence.shutter_status(channel=2)`.
+3. Read `photoluminescence.led_status` and confirm `current_setpoint` is the approved current. `photoluminescence.switch_led_output(enabled=true)` only turns the output on or off. It cannot set 0.15 A. Confirm the enabled state with `led_status`.
+4. `photoluminescence.camera_capture` requires `exposure_ms` and has no default exposure. Pass the approved exposure and leave the other arguments at the driver defaults, including `led_on=false`. Record `file_path`. Then `photoluminescence.switch_led_output(enabled=false)` and confirm `led_status`.
+5. PL spectroscopy: move the light path with `photoluminescence.lac_move_to(target="LASER")` and confirm `photoluminescence.lac_status`. That alias is 95%. Open the laser path with `photoluminescence.open_shutter(channel=1)` and close the imaging path with `photoluminescence.close_shutter(channel=2)`. Confirm both with `photoluminescence.shutter_status(channel=1)` and `photoluminescence.shutter_status(channel=2)`.
+6. `photoluminescence.spectrometer_measure_once(integration_time_ms=30, averages=5)`. Record `plot_file`, `csv_file`, and `points`.
+7. Close the laser path with `photoluminescence.close_shutter(channel=1)`. Confirm the LED is off with `photoluminescence.switch_led_output(enabled=false)` if needed. Record `shutter_status` for both channels and `led_status`.
+
+## Sample return
+
+1. Confirm the LED is off and both shutters are closed. Move `photoluminescence` with `photoluminescence.stage_xy_to_catch` and verify the stage before pickup.
+2. Move `dobot-mg400` with `dobot-mg400.go_to_configured_position(slot="PL", well="A1", z_safe=40)`. At `PL/A1`, activate the vacuum pickup with `set_digital_output(index=1, status, immediate=true)` and confirm the sample is held before leaving.
+3. Move `dobot-mg400` with `dobot-mg400.go_to_configured_position(slot="Wafer", well="A1", z_safe=40)`. At `Wafer/A1`, release the vacuum with `set_digital_output(index=1, status, immediate=true)` and confirm the sample is in the wafer slot before leaving.
+4. Move `dobot-mg400` with `dobot-mg400.go_to_configured_position(slot="Home", well="A1", z_safe=40)`. Leave the vacuum released.
+5. Record final custody at `Wafer/A1`, the acquisition paths, and that every machine is clear.
+
+## Safety & Exception Handling
+
+On grip loss, an unverified dose, a shutter or LED mismatch, or a reactor alarm, stop the dependent steps. Use `mini-cvd-reactor.emergency_stop` when the reactor must be stopped. Close both shutters, turn the LED off, and record the last verified sample location and device states before recovery.

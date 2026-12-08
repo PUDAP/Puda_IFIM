@@ -1,19 +1,19 @@
 ---
 name: workflows
-description: Plan and validate IFIM Mini CVD workflows across PUDA edges, including sample handling, reactor processing, photoluminescence measurement, and robot transfer.
+description: Plan and validate IFIM Mini CVD MAT-GDT workflows across PUDA edges, including precursor loading, synthesis, transfer, and photoluminescence characterization.
 ---
 
 # IFIM PUDA Workflows
 
-Use this skill to turn an operator-approved IFIM job into ordered PUDA steps. The MAT-GDT workflow references are in [MAT-GDT workflow](<MAT-GDT workflow>). The measurement and transfer sequence is the main workflow. Liquid preparation, powder dosing, and reactor processing are separately selected phases.
+Use this skill to turn an operator-approved IFIM job into ordered PUDA steps. The MAT-GDT workflow references are in [MAT-GDT workflow](<MAT-GDT workflow>). Precursor loading and synthesis, and transfer and characterization, are the two runnable phases. Synthesis and characterization runs both phases in order.
 
 ## Choose the phase
 
 | Phase | Reference |
 | --- | --- |
-| Qubot liquid handling, loader positioning, and dispenser dosing | [Sample preparation](<MAT-GDT workflow/sample-preparation.md>) |
-| Reactor treatment and loader handoff | [Reactor processing](<MAT-GDT workflow/reactor-processing.md>) |
-| Dobot transfer, photoluminescence acquisition, and sample return | [Transfer and measurement](<MAT-GDT workflow/transfer-and-measurement.md>) |
+| Substrate loading, precursor dispensing, and reactor synthesis | [Precursor loading and synthesis](<MAT-GDT workflow/precursor_loading_and_synthesis.md>) |
+| Dobot transfer, photoluminescence characterization, and wafer return | [Transfer and characterization](<MAT-GDT workflow/transfer_and_characterization.md>) |
+| Both phases as one job | [Synthesis and characterization](<MAT-GDT workflow/synthesis_and_characterization.md>) |
 
 ## Plan, verify, and record
 

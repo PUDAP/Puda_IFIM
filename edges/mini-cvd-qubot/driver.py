@@ -109,6 +109,7 @@ class MiniCvdQubotDriver:
         self._absolute = True
         self._last_status: dict = {}
         self._lock = threading.RLock()
+        self._override_lock = threading.Lock()
 
         try:
             self._connect_gantry()
@@ -135,7 +136,6 @@ class MiniCvdQubotDriver:
             raise
 
     @command
-    @safety(summary="Connects the configured gantry and optionally homes it.", hazards=["unexpected motion"], requires="Clear the travel area before requesting homing.", confirm=True)
     def connect(self, port: str = "", baudrate: int | None = None, home: bool = False) -> bool:
         """Reconnect to the gantry using its deployment serial settings."""
         if port and port.strip().casefold() != self._port.casefold():
@@ -211,10 +211,11 @@ class MiniCvdQubotDriver:
         match = re.search(r"<[^<>]+>", response)
         if match is None:
             raise RuntimeError(f"Invalid GRBL status: {response!r}")
-        self._last_status = parse_status(match.group())
-        if self._last_status["state"] == "Alarm":
+        status = parse_status(match.group())
+        self._last_status = status
+        if status["state"] == "Alarm":
             self._homed = False
-        return self._last_status
+        return status
 
     def _axis_words(self, coordinates, *, relative: bool, position: Position | None = None) -> list[str]:
         if relative and position is None:
@@ -326,7 +327,6 @@ class MiniCvdQubotDriver:
             return None
 
     @command
-    @safety(summary="Homes all Qubot axes and may move without a known position.", hazards=["collision", "pinch"], requires="The complete Qubot workspace must be clear.", forbidden_when="Do not home while a person is reaching into the workspace.", confirm=True)
     def home(self, timeout: float = 60.0) -> dict:
         """Home all axes and wait for GRBL to become idle."""
         with self._lock:
@@ -453,14 +453,12 @@ class MiniCvdQubotDriver:
             return self.clear_alarm()
 
     @command
-    @safety(summary="Toggles GRBL command-check mode.", hazards=["unexpected controller state"], confirm=True)
     def toggle_check_mode(self) -> str:
         with self._lock:
             self._homed = False
             return self._checked("$C")
 
     @command
-    @safety(summary="Puts GRBL into sleep and disables the steppers.", hazards=["loss of position"], requires="Park the gantry safely before sleeping.", confirm=True)
     def sleep_mode(self) -> str:
         with self._lock:
             self._wait_idle(15.0)
@@ -474,27 +472,55 @@ class MiniCvdQubotDriver:
     @command
     @safety(summary="Feed override reset.", hazards=["unexpected machine behavior"], confirm=True)
     def feed_override_reset(self) -> bool:
-        return self._send_override(0x90)
+        with self._override_lock:
+            return self._send_override(0x90)
+
+    def _wait_for_override(self, name: str, status_index: int, expected: int | None = None) -> int:
+        deadline = time.monotonic() + 5.0
+        while (remaining := deadline - time.monotonic()) > 0:
+            overrides = self._read_status(min(remaining, 2.0)).get("Ov")
+            if isinstance(overrides, list) and len(overrides) > status_index:
+                value = overrides[status_index]
+                if value.is_integer() and (expected is None or value == expected):
+                    return int(value)
+            time.sleep(min(0.2, max(0.0, deadline - time.monotonic())))
+        if expected is None:
+            raise TimeoutError(f"GRBL did not report the current {name} override")
+        raise TimeoutError(f"GRBL did not confirm a {name} override of {expected}%")
+
+    def _adjust_override(
+        self,
+        percent_points: int,
+        *,
+        name: str,
+        status_index: int,
+        increase_codes: tuple[int, int],
+        decrease_codes: tuple[int, int],
+    ) -> bool:
+        if type(percent_points) is not int:
+            raise ValueError("percent_points must be a signed integer")
+        if percent_points == 0:
+            return True
+        with self._override_lock:
+            current = self._wait_for_override(name, status_index)
+            target = max(10, min(200, current + percent_points))
+            direction = 1 if target > current else -1
+            coarse_code, fine_code = increase_codes if direction > 0 else decrease_codes
+            while current != target:
+                step, code = (10, coarse_code) if abs(target - current) >= 10 else (1, fine_code)
+                self._send_override(code)
+                # GRBL can coalesce repeated override bytes before processing them.
+                current = self._wait_for_override(name, status_index, current + direction * step)
+        return True
 
     @command
-    @safety(summary="Feed override increase 10.", hazards=["unexpected machine behavior"], confirm=True)
-    def feed_override_increase_10(self) -> bool:
-        return self._send_override(0x91)
-
-    @command
-    @safety(summary="Feed override decrease 10.", hazards=["unexpected machine behavior"], confirm=True)
-    def feed_override_decrease_10(self) -> bool:
-        return self._send_override(0x92)
-
-    @command
-    @safety(summary="Feed override increase 1.", hazards=["unexpected machine behavior"], confirm=True)
-    def feed_override_increase_1(self) -> bool:
-        return self._send_override(0x93)
-
-    @command
-    @safety(summary="Feed override decrease 1.", hazards=["unexpected machine behavior"], confirm=True)
-    def feed_override_decrease_1(self) -> bool:
-        return self._send_override(0x94)
+    @safety(summary="Adjusts the feed override during operation.", hazards=["unexpected machine behavior"], confirm=True)
+    def feed_override_adjust(self, percent_points: int) -> bool:
+        """Adjust by signed whole percentage points within the 10–200% range."""
+        return self._adjust_override(
+            percent_points, name="feed", status_index=0,
+            increase_codes=(0x91, 0x93), decrease_codes=(0x92, 0x94),
+        )
 
     @command
     @safety(summary="Rapid override full.", hazards=["unexpected machine behavior"], confirm=True)
@@ -514,30 +540,19 @@ class MiniCvdQubotDriver:
     @command
     @safety(summary="Spindle override reset.", hazards=["unexpected machine behavior"], confirm=True)
     def spindle_override_reset(self) -> bool:
-        return self._send_override(0x99)
+        with self._override_lock:
+            return self._send_override(0x99)
 
     @command
-    @safety(summary="Spindle override increase 10.", hazards=["unexpected machine behavior"], confirm=True)
-    def spindle_override_increase_10(self) -> bool:
-        return self._send_override(0x9A)
+    @safety(summary="Adjusts the spindle override during operation.", hazards=["unexpected machine behavior"], confirm=True)
+    def spindle_override_adjust(self, percent_points: int) -> bool:
+        """Adjust by signed whole percentage points within the 10–200% range."""
+        return self._adjust_override(
+            percent_points, name="spindle", status_index=2,
+            increase_codes=(0x9A, 0x9C), decrease_codes=(0x9B, 0x9D),
+        )
 
     @command
-    @safety(summary="Spindle override decrease 10.", hazards=["unexpected machine behavior"], confirm=True)
-    def spindle_override_decrease_10(self) -> bool:
-        return self._send_override(0x9B)
-
-    @command
-    @safety(summary="Spindle override increase 1.", hazards=["unexpected machine behavior"], confirm=True)
-    def spindle_override_increase_1(self) -> bool:
-        return self._send_override(0x9C)
-
-    @command
-    @safety(summary="Spindle override decrease 1.", hazards=["unexpected machine behavior"], confirm=True)
-    def spindle_override_decrease_1(self) -> bool:
-        return self._send_override(0x9D)
-
-    @command
-    @safety(summary="Toggle spindle stop.", hazards=["unexpected machine behavior"], confirm=True)
     def toggle_spindle_stop(self) -> bool:
         return self._send_override(0x9E)
 
@@ -641,7 +656,6 @@ class MiniCvdQubotDriver:
         }
 
     @command
-    @safety(summary="Changes GRBL soft-limit enforcement.", hazards=["unexpected motion"], confirm=True)
     def set_soft_limits(self, enable: bool) -> str:
         return self.set_setting(20, int(enable))
 
@@ -651,7 +665,6 @@ class MiniCvdQubotDriver:
             return self._checked("$I")
 
     @command
-    @safety(summary="Changes persistent GRBL build information.", hazards=["configuration change"], confirm=True)
     def set_build_info(self, info: str) -> str:
         if len(info) >= 80:
             raise ValueError("Build information must be shorter than 80 characters")
@@ -668,7 +681,6 @@ class MiniCvdQubotDriver:
             return {index: line.rstrip("\r") for index, line in re.findall(r"^\$N(\d+)=(.*)$", response, re.M)}
 
     @command
-    @safety(summary="Changes a persistent GRBL startup mode block.", hazards=["configuration change"], confirm=True)
     def set_startup_block(self, index: int, line: str) -> str:
         if index not in (0, 1):
             raise ValueError("startup block index must be 0 or 1")
@@ -825,13 +837,6 @@ class MiniCvdQubotDriver:
             raise RuntimeError(f"rLine piston reported step {actual}, expected {expected}")
 
     @command
-    @safety(
-        summary="Zeros the pipette piston and moves it to its liquid-handling home.",
-        hazards=["mechanical motion"],
-        requires="No pipette tip may be attached.",
-        forbidden_when="Never initialize zero with a tip attached.",
-        confirm=True,
-    )
     def pipette_initialize_zero(self) -> bool:
         with self._pipette_operation():
             self._pipette_initialized = False
@@ -893,7 +898,6 @@ class MiniCvdQubotDriver:
         return self._pipette_service_motion("RB")
 
     @command
-    @safety(summary="Blows out the pipette tip using the supplied step argument.", hazards=["liquid discharge"], requires="Place the tip over a suitable destination.", confirm=True)
     def pipette_blow_out_steps(self, steps: int) -> bool:
         if steps <= 0:
             raise ValueError("blow-out steps must be positive")

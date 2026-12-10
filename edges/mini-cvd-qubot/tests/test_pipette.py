@@ -180,9 +180,7 @@ def test_qubot_jog_and_maintenance_use_validated_controller_commands(controllers
     driver.home()
     driver.jog(x=1, inches=True, feed=2)
     gantry.execute.assert_any_call("$J=G91 G21 X25.400000000 F50.800000000", timeout=15.0)
-    driver.feed_override_increase_10()
     driver.safety_door()
-    gantry.send_realtime.assert_any_call(b"\x91")
     gantry.send_realtime.assert_any_call(b"\x84")
     assert driver.wait_until_idle()["state"] == "Idle"
     assert driver.get_configured_positions()
@@ -192,6 +190,64 @@ def test_qubot_jog_and_maintenance_use_validated_controller_commands(controllers
     gantry.execute.assert_any_call("$N0=G21 G90", timeout=15.0)
     assert driver.send_gcode("G90", read_response=False) == ""
     assert not driver.snapshot()["homed"]
+
+
+@pytest.mark.parametrize(("name", "status_index", "reset_code"), [("feed", 0, 0x90), ("spindle", 2, 0x99)])
+@pytest.mark.parametrize(
+    ("start", "adjustment", "steps", "target"),
+    [
+        (80, 22, [1, 1, 3, 3], 102),
+        (80, -22, [2, 2, 4, 4], 58),
+        (198, 15, [3, 3], 200),
+        (12, -15, [4, 4], 10),
+        (80, 0, [], 80),
+    ],
+)
+def test_override_adjustment_waits_for_each_step(
+    controllers, name, status_index, reset_code, start, adjustment, steps, target,
+):
+    gantry, _ = controllers
+    driver = MiniCvdQubotDriver("COM4")
+    current = start
+    pending = b""
+
+    def send_realtime(command):
+        nonlocal pending
+        assert not pending
+        pending = command
+
+    def read_status(command, **_):
+        nonlocal current, pending
+        assert command == "?"
+        if pending:
+            current += {1: 10, 2: -10, 3: 1, 4: -1}[pending[0] - reset_code]
+            pending = b""
+        overrides = [70, 50, 120]
+        overrides[status_index] = current
+        return f"<Idle|Ov:{','.join(map(str, overrides))}>"
+
+    gantry.send_realtime.side_effect = send_realtime
+    gantry.execute.side_effect = read_status
+    assert getattr(driver, f"{name}_override_adjust")(adjustment)
+    assert current == target
+    assert [call.args[0][0] for call in gantry.send_realtime.call_args_list] == [reset_code + step for step in steps]
+    assert getattr(driver, f"{name}_override_reset")()
+    gantry.send_realtime.assert_called_with(bytes((reset_code,)))
+
+
+def test_feed_override_stops_if_step_is_not_confirmed(controllers, monkeypatch):
+    gantry, _ = controllers
+    driver = MiniCvdQubotDriver("COM4")
+    gantry.execute.side_effect = None
+    gantry.execute.return_value = "<Idle|Ov:80,100,100>"
+    clock = Mock()
+    clock.monotonic.side_effect = [0.0, 0.0, 0.0, 0.0, 0.0, 5.0]
+    monkeypatch.setattr(edge, "time", clock)
+
+    with pytest.raises(TimeoutError, match="90%"):
+        driver.feed_override_adjust(22)
+
+    gantry.send_realtime.assert_called_once_with(b"\x91")
 
 
 def test_disconnect_closes_gantry_in_alarm(controllers):

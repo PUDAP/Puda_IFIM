@@ -110,13 +110,6 @@ class MiniCvdLoaderDriver:
         return [asdict(position) for position in self._positions.values()]
 
     @command
-    @safety(
-        summary="Homes a loader axis and may move without a previously known position.",
-        hazards=["collision", "pinch"],
-        requires="The selected axis travel path must be clear.",
-        forbidden_when="Do not home while a person is reaching into the loader workspace.",
-        confirm=True,
-    )
     def home(self, axis: str) -> dict:
         """Home LEFT or RIGHT and wait for idle. POWDER (Y) homing is skipped."""
         key = axis.strip().upper()

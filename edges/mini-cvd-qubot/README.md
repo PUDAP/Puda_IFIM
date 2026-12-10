@@ -35,6 +35,23 @@ for the verification status.
 
 Raw G-code remains disabled unless `ALLOW_RAW_GCODE=true` is deliberately set.
 
+## Overrides and command confirmation
+
+Use `feed_override_adjust(percent_points)` for programmed feed rates and
+`spindle_override_adjust(percent_points)` for spindle speed. Pass a signed
+whole number, such as `15` to add 15 percentage points or `-15` to subtract
+15. Both commands require PUDA confirmation. The driver clamps the result to
+10–200% and waits for GRBL to report each change before sending the next step.
+`feed_override_reset` and `spindle_override_reset` restore their respective
+overrides to 100%. Rapid moves have separate commands for full, half, and
+quarter speed.
+
+PUDA issues no confirmation prompt for `connect`, `home`, `toggle_check_mode`,
+`sleep_mode`, `toggle_spindle_stop`, `set_soft_limits`, `set_build_info`,
+`set_startup_block`, `pipette_initialize_zero`, or `pipette_blow_out_steps`.
+Clear the gantry travel area before homing, including when calling
+`connect(home=True)`.
+
 ## Labware positions
 
 `POSITIONS_FILE=config/labware-layout.json` selects the calibrated deck
@@ -75,6 +92,6 @@ The driver selects outward speed level 1 before each relative dispense move. For
 waits for that move to complete before sending a separate blowout command
 that returns the piston to its liquid-handling home.
 Opening the serial port leaves the piston stationary. Check status first and
-run the confirmation-gated `pipette_initialize_zero` with the tip removed
+run `pipette_initialize_zero` with the tip removed
 before aspiration or dispensing. Stop any previous COM8 owner before starting
 the Qubot edge.

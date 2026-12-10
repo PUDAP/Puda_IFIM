@@ -22,14 +22,16 @@ dependencies of the new edges.
 Direct transport: USB serial, 19200 baud, fixed five-byte frames with start
 `0xEF`, command, data, checksum, and end `0xFE`.
 
-PUDA commands preserve dose, single-dose, pause time, vibration level,
-vibration time, and complete status. Dosing is confirmation-gated.
+PUDA commands cover dose, single-dose, pause time, vibration level, vibration
+time, and complete status. `get_status` combines both controller queries.
+`dose` requires PUDA confirmation. `dose_once` runs without that prompt.
 
 ## Mini CVD loader
 
 `mini-cvd-loader` owns the GRBL connection on COM9. It provides status, homing,
 absolute and relative motion, feedrate, and taught positions. Motion requires
-homing in the current edge session. The combined launcher gives
+homing in the current edge session. The two-second `loader` stream includes
+the coordinates GRBL reports in `MPos` or `WPos`. The combined launcher gives
 `move_until_force` direct local access to the left and right sensor services
 without routing the stop loop over NATS.
 
@@ -58,6 +60,9 @@ successful zeroing and a known volume in the current session.
 Direct transport: GRBL serial on COM4 at 115200 baud. The five former feature
 groups map to connection/status, real-time controls, motion and taught
 positions, overrides, and GRBL settings. Raw G-code is disabled by default.
+Feed and spindle overrides accept signed percentage-point adjustments and have
+separate reset commands. The `position` stream publishes live machine XYZ in
+millimetres every two seconds when coordinates are available.
 
 ## Mini CVD reactor
 
@@ -78,6 +83,8 @@ MFCs to digital control, and queries device full scales. A failed full-scale
 query uses the corresponding configured value. The stable temperature limit is
 1050 C by default; the 1050-1100 C range and raw register writes require
 separate explicit configuration opt-ins.
+`start_heating` requires PUDA confirmation. `set_flow_rate`, `open_valve`,
+`set_zone_temperature`, and `set_register` run without that prompt.
 
 ## Dobot MG400
 

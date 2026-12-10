@@ -32,5 +32,6 @@ AIBUS temperature controllers use COM6. The MFC and solenoid bus uses COM5. Heal
 
 ## Rules and restrictions
 
-- A status request uses the running edge because reactor startup switches MFCs to digital control. Use identifiers from deployed configuration. Report a missing adapter by bus. Follow the reactor safety metadata for any requested state change.
+- A status request uses the running edge because reactor startup switches MFCs to digital control. Use identifiers from deployed configuration. Report a missing adapter by bus.
+- `start_heating` requires PUDA confirmation. `set_flow_rate`, `open_valve`, `set_zone_temperature`, and `set_register` run without that prompt. Raw register writes require `REACTOR_ALLOW_RAW_REGISTER_WRITE=true`.
 - Compare telemetry timestamps with stored state. Report stale or missing data with its source.

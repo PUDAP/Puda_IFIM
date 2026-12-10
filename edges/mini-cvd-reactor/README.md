@@ -71,7 +71,8 @@ heating control, or when the driver restarts. Other alarm flags remain visible.
 - Emergency stop attempts to stop both temperature zones and close all three
   upstream gas solenoids.
 
-Heating, gas flow, forced valve opening, unstable-range operation, and raw
-register writes remain explicit PUDA commands with safety metadata. Source-only
+`start_heating` requires PUDA confirmation. PUDA issues no confirmation prompt
+for `set_flow_rate`, `open_valve`, `set_zone_temperature`, or `set_register`.
+The runtime limits and configuration opt-ins above still apply. Source-only
 tests do not prove hardware readiness.
 

@@ -14,8 +14,8 @@ Use this reference for `machine_id: "mini-cvd-dispenser"`.
 
 ## Capabilities
 
-- `get_status` and `status` telemetry report pause, vibration, firmware, and cycle count.
-- `dose` and `dose_once` dispense powder. The advertised settings commands adjust pause and vibration.
+- `get_status` and `status` telemetry report pause time, vibration level and time, product type, firmware version, and cycle count.
+- `dose` requires PUDA confirmation. `dose_once` dispenses a single cycle without that prompt. The settings commands adjust pause and vibration.
 
 ## Status and command example
 

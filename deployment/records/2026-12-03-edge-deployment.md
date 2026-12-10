@@ -48,3 +48,16 @@ The December 1 Dobot position edits cover `CVD/A1`, `Wafer/A1`,
 channels and zones even when another read fails. These changes were
 present during the documentation review. Their rollout date is unverified.
 On December 4, the loader test and all nine reactor tests passed locally.
+
+## December 10 source updates
+
+| Edge | Source commits | Changes |
+| --- | --- | --- |
+| Qubot and rLine | `93c3097`, `a360884` | Added a two-second XYZ position stream. Replaced the separate feed and spindle increase/decrease commands with signed adjustments and retained both resets. Removed confirmation metadata from `connect`, `home`, `toggle_check_mode`, `sleep_mode`, `toggle_spindle_stop`, `set_soft_limits`, `set_build_info`, `set_startup_block`, `pipette_initialize_zero`, and `pipette_blow_out_steps`. |
+| Dispenser | `d876414` | Removed confirmation metadata from `dose_once`. Consolidated the public status commands into `get_status`, which still reads both controller status frames. |
+| Loader | `40e0c96` | Removed confirmation metadata from `home`. The command still skips `POWDER` (Y). |
+| Reactor | `80f4490` | Removed confirmation metadata from `set_flow_rate`, `open_valve`, `set_zone_temperature`, and `set_register`. `start_heating` still requires confirmation, and raw register writes still require the configuration opt-in. |
+
+Local tests passed on December 10 for Qubot (34), dispenser (2), loader (1),
+and reactor (9). Target-host rollout, live command registration, and physical
+behavior for these revisions remain unverified.

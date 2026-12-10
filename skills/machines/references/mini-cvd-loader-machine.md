@@ -14,7 +14,7 @@ Use this reference for `machine_id: "mini-cvd-loader"`.
 
 ## Capabilities
 
-- `get_status` and the `loader` stream report controller state, machine position, and input pins.
+- `get_status` and the `loader` stream report controller state and any coordinates or input pins returned by GRBL. `MPos` gives machine coordinates and `WPos` gives work coordinates.
 - The driver advertises homing, axis movement, and configured-position commands.
 
 ## Status and command example

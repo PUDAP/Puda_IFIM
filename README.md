@@ -193,8 +193,9 @@ TCP controller, or vendor SDK at the same time.
 
 Starting an edge does not authorize homing, motion, dispensing, liquid
 handling, heating, gas flow, optical emission, shutter operation, raw register
-writes, robot I/O, or raw G-code. Hazardous commands carry PUDA safety metadata
-and require explicit confirmation. Additional safeguards include:
+writes, robot I/O, or raw G-code. PUDA prompts for explicit confirmation on
+commands that declare it in their safety metadata. See each edge README for
+command-specific behavior. Additional safeguards include:
 
 - Loader, Qubot, and Dobot motion is blocked until the required initialization
   or homing succeeds in the current edge session.

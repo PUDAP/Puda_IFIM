@@ -15,10 +15,13 @@ uv run python -X utf8 main.py
 UTF-8 mode lets the PUDA SDK read the UTF-8 JSON from `tailscale status --json`
 on Windows without decoding it using the Windows ANSI code page.
 
-The status poll opens COM10, reads two status frames, and closes the port
-every 10 seconds. The `connected` field reports whether the serial handle is
-currently open. A populated `last_status` reports the last successful poll.
+The `status` stream polls every 10 seconds. `get_status` combines two internal
+serial queries and returns pause time, vibration level, vibration time, product
+type, firmware version, and cycle count. The serial session stays open between
+polls. The `connected` field reports whether the serial handle is currently
+open, and `last_status` records the last successful status read.
 
 Commands: `dose`, `dose_once`, `set_pause_time`, `set_vibration_level`,
-`set_vibration_time`, `get_status`, and `shutdown`. Dosing commands require
-operator confirmation through PUDA safety metadata.
+`set_vibration_time`, `get_status`, and `shutdown`. PUDA requires confirmation
+for `dose`. `dose_once` runs a single cycle without a PUDA confirmation prompt.
+Position a compatible vessel and clear the dispenser head before either command.

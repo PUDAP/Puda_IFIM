@@ -19,9 +19,14 @@ and standalone force-sensor processes before starting this launcher:
 
 Check both PUDA machine IDs and verify `get_status` on the loader and
 `read_force` on each sensor side before commissioning `move_until_force`.
-The `home` command skips `POWDER` (Y) and reports a skipped status.
+The `loader` stream publishes parsed GRBL status every two seconds. When
+GRBL reports position, `MPos` holds machine coordinates or `WPos` holds work
+coordinates. X maps to `LEFT`, Y to `POWDER`, and Z to `RIGHT`.
 
-The command requires a homed LEFT or RIGHT axis, a connected local sensor,
+PUDA issues no confirmation prompt for `home`. Clear the selected axis's
+travel path before homing. The command reports `POWDER` (Y) as skipped.
+
+`move_until_force` requires a homed LEFT or RIGHT axis, a connected local sensor,
 and a validated travel path, feedrate, and force threshold. To roll back
 to separate processes, stop the combined launcher before reclaiming the
 three ports.

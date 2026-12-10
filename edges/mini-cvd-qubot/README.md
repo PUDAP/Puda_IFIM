@@ -58,6 +58,17 @@ select a CSV with `POSITIONS_FILE`.
 homing and operator confirmation. `estop` issues a GRBL feed hold for the
 gantry. The pipette has a separate controller.
 
+## Live telemetry
+
+- `puda.mini-cvd-qubot.tlm.stream.position`: live machine coordinates
+  `{"x": 0.0, "y": 0.0, "z": 0.0}` in millimetres, sampled every two seconds.
+- `puda.mini-cvd-qubot.tlm.stream.status`: parsed GRBL status, including
+  machine state and coordinates when available, sampled every two seconds.
+
+The position stream uses the same fresh controller read as `get_position`.
+It skips a sample if the gantry is disconnected or fails to return valid XYZ
+coordinates, rather than publishing a stale position.
+
 PUDA workflows should send `pipette_status`, `pipette_initialize_zero`,
 `pipette_aspirate_steps`, and `pipette_dispense_steps` to `mini-cvd-qubot`.
 The driver selects outward speed level 1 before each relative dispense move. For a full dispense, the driver

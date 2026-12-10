@@ -1,6 +1,7 @@
 ﻿from unittest.mock import Mock
 
 import pytest
+from puda.tlm_stream import iter_tlm_stream_methods
 
 import driver as edge
 from driver import MiniCvdQubotDriver, MiniCvdGantry
@@ -243,6 +244,35 @@ def test_unreadable_status_reports_unknown_without_inventing_coordinates(control
     assert "invalid reply" in status["error"]
     assert "MPos" not in status
     assert driver.snapshot()["status"] == status
+
+
+def test_position_stream_advertises_and_reads_fresh_machine_coordinates(controllers):
+    gantry, _ = controllers
+    driver = MiniCvdQubotDriver("COM4")
+    streams = {name: spec for name, _, spec in iter_tlm_stream_methods(driver)}
+    assert streams["position"].interval == 2.0
+    assert "status" in streams
+
+    gantry.execute.side_effect = None
+    gantry.execute.return_value = "<Run|MPos:12.5,-34,-56.75|FS:100,0>"
+    assert driver.position_stream() == {"x": 12.5, "y": -34.0, "z": -56.75}
+    gantry.execute.assert_called_with("?", timeout=2.0)
+    gantry.execute.return_value = "<Idle|MPos:13,-35,-57|FS:0,0>"
+    assert driver.position_stream() == {"x": 13.0, "y": -35.0, "z": -57.0}
+    assert driver.status_stream()["MPos"] == [13.0, -35.0, -57.0]
+
+
+def test_position_stream_does_not_republish_stale_coordinates(controllers):
+    gantry, _ = controllers
+    driver = MiniCvdQubotDriver("COM4")
+    assert driver.position_stream() == {"x": 0.0, "y": 0.0, "z": 0.0}
+    gantry.execute.side_effect = TimeoutError("No response received")
+    assert driver.position_stream() is None
+    gantry.execute.side_effect = None
+    gantry.execute.return_value = "<Idle|FS:0,0>"
+    assert driver.position_stream() is None
+    gantry.is_connected = False
+    assert driver.position_stream() is None
 
 
 @pytest.mark.parametrize(

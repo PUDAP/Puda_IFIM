@@ -573,6 +573,15 @@ class MiniCvdQubotDriver:
         """Read the controller's current machine coordinates in millimetres."""
         return self._position_from_status(self.get_status()).to_dict()
 
+    @tlm_stream(interval=2.0, name="position")
+    def position_stream(self) -> dict | None:
+        """Publish live X, Y and Z machine coordinates in millimetres."""
+        try:
+            return self.get_position()
+        except Exception:
+            # Do not publish cached or fabricated coordinates when GRBL is unavailable.
+            return None
+
     @command
     def get_labware_position(self, slot: str, well: str) -> dict:
         """Resolve a taught slot and well to XYZ machine coordinates in millimetres."""

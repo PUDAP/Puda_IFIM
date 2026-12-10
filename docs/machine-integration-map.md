@@ -119,6 +119,10 @@ The six former feature definitions form one integrated PL instrument:
 
 The edge is Windows-native and opens devices lazily. Vendor DLL paths, serials,
 COM ports, travel limits, and output folders are deployment configuration.
+XY moves require successful homing. PUDA confirmation remains on XY move
+commands, Z piezo adjustments, and LAC moves. See the
+[photoluminescence edge README](../edges/photoluminescence/README.md) for the
+commands that run without a PUDA confirmation prompt.
 
 ## Safety boundary
 

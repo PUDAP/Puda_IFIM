@@ -34,5 +34,6 @@ PC 101 hosts the instrument. The 10-second `devices` stream includes per-device 
 
 ## Rules and restrictions
 
+- XY moves require successful `stage_xy_home`. PUDA issues no confirmation prompt for `switch_led_output`, `stage_xy_home`, `open_shutter`, `set_shutter_mode`, or `lac_configure`.
 - Prefer published telemetry for status. An unopened LED, shutter, or LAC handle does not establish a hardware fault. Check initialization side effects and live safety metadata before generating commands that open or operate hardware.
 - Compare telemetry timestamps with stored state. Report stale or missing data with its source.

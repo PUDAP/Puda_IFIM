@@ -11,9 +11,10 @@ from its local ZIP into this uv environment; it is not available from PyPI.
 Then copy `.env.example` to `.env`, run `uv sync`, install the vendor camera
 package with `uv pip install <vendor-sdk.zip>`, and start `uv run python main.py`.
 
-Hardware is opened lazily by the first relevant command. XY motion remains
-blocked until `stage_xy_home` succeeds. LED output, shutter opening, stage and
-LAC motion, and configuration changes carry PUDA safety metadata.
+Hardware is opened lazily by the first relevant command. XY moves require
+successful homing. PUDA issues no confirmation prompt for `switch_led_output`,
+`stage_xy_home`, `open_shutter`, `set_shutter_mode`, or `lac_configure`. XY
+move commands, Z piezo adjustments, and LAC moves still require confirmation.
 
 ## Thorlabs camera commands
 
@@ -27,4 +28,5 @@ LAC motion, and configuration changes carry PUDA safety metadata.
   A later camera command or device telemetry poll can reopen them.
 
 See the [December 1 deployment record](../../deployment/records/2026-12-01-puda-feature-coverage.md)
-for verification status.
+for camera verification and the [December 10 source update](../../deployment/records/2026-12-03-edge-deployment.md#december-10-source-updates)
+for command changes and test results.

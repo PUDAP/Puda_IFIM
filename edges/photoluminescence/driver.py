@@ -56,7 +56,6 @@ class PhotoluminescenceDriver:
         return {"current_setpoint": LED_system.TLDC_getLedCurrentSetpoint(handle, LED_system.TLDC_ATTR_SET_VAL), "error_code": error_code, "error_message": error_message}
 
     @command
-    @safety(summary="Turns the excitation LED output on or off.", hazards=["bright light", "optical exposure", "sample heating"], requires="Optical enclosure, sample, current setting, and personnel protection must be verified.", forbidden_when="Do not enable the LED with an open optical path or unprotected viewing access.", confirm=True)
     def switch_led_output(self, enabled: bool) -> dict:
         """Enable or disable the Thorlabs LED driver output."""
         import LED_system
@@ -73,7 +72,6 @@ class PhotoluminescenceDriver:
         return {"xy": stage_control.stage_xy_device_info(), "z": stage_control.stage_z_device_info()}
 
     @command
-    @safety(summary="Homes the photoluminescence XY stage.", hazards=["collision", "pinch"], requires="The full XY travel area must be clear.", forbidden_when="Do not home while a person or fixture obstructs the stage.", confirm=True)
     def stage_xy_home(self) -> dict:
         import stage_control
         result = stage_control.xy_stage_homing()
@@ -142,7 +140,6 @@ class PhotoluminescenceDriver:
         return {"channel": channel, "open": shutter.is_open(channel), "raw_state": shutter.get_shutter_state_raw(channel), "mode": shutter.get_mode()}
 
     @command
-    @safety(summary="Opens an optical shutter.", hazards=["optical exposure", "bright light"], requires="The optical path must be enclosed and safe for exposure.", forbidden_when="Do not open with an unsafe or unprotected optical path.", confirm=True)
     def open_shutter(self, channel: int, timeout: float = 5.0) -> dict:
         success = self._get_shutter().open_shutter(channel, timeout=timeout)
         if not success:
@@ -157,7 +154,6 @@ class PhotoluminescenceDriver:
         return {"channel": channel, "open": False}
 
     @command
-    @safety(summary="Changes the shutter controller operating mode.", hazards=["unexpected shutter actuation", "optical exposure"], requires="The SC30 mode number and optical effect must be reviewed.", forbidden_when="Do not change mode while the optical path is unsafe.", confirm=True)
     def set_shutter_mode(self, mode: int) -> str:
         return self._get_shutter().set_mode(mode)
 
@@ -189,7 +185,6 @@ class PhotoluminescenceDriver:
         return {"start_percent": result.start_percent, "start_adc": result.start_adc, "end_percent": result.end_percent, "end_adc": result.end_adc, "travel_percent": result.travel_percent}
 
     @command
-    @safety(summary="Changes Actuonix LAC speed, accuracy, and travel limits.", hazards=["configuration change", "collision"], requires="All percentages and mechanical limits must be reviewed.", forbidden_when="Do not widen limits beyond the physically validated travel range.", confirm=True)
     def lac_configure(self, speed_percent: float, accuracy_percent: float, retract_limit_percent: float, extend_limit_percent: float) -> bool:
         self._get_lac().configure(speed_percent=speed_percent, accuracy_percent=accuracy_percent, retract_limit_percent=retract_limit_percent, extend_limit_percent=extend_limit_percent)
         return True

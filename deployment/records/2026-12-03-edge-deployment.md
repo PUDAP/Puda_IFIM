@@ -58,6 +58,11 @@ On December 4, the loader test and all nine reactor tests passed locally.
 | Loader | `40e0c96` | Removed confirmation metadata from `home`. The command still skips `POWDER` (Y). |
 | Reactor | `80f4490` | Removed confirmation metadata from `set_flow_rate`, `open_valve`, `set_zone_temperature`, and `set_register`. `start_heating` still requires confirmation, and raw register writes still require the configuration opt-in. |
 
+The photoluminescence driver update removes confirmation metadata from
+`switch_led_output`, `stage_xy_home`, `open_shutter`, `set_shutter_mode`, and
+`lac_configure`. XY moves still require successful homing. XY, Z piezo, and
+LAC movement commands retain confirmation.
+
 Local tests passed on December 10 for Qubot (34), dispenser (2), loader (1),
-and reactor (9). Target-host rollout, live command registration, and physical
-behavior for these revisions remain unverified.
+reactor (9), and photoluminescence (1). Target-host rollout, live command
+registration, and physical behavior for these revisions remain unverified.

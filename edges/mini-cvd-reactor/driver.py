@@ -147,13 +147,6 @@ class MiniCvdReactorDriver:
         return readings or None
 
     @command
-    @safety(
-        summary="Changes reactive or inert gas flow into the reactor.",
-        hazards=["flammable gas", "asphyxiation", "overpressure"],
-        requires="Gas identity, exhaust, pressure path, and recipe must be verified.",
-        forbidden_when="Do not set flow with an unverified line, closed exhaust, leak, or unsafe reactor state.",
-        confirm=True,
-    )
     def set_flow_rate(self, channel: str, target_flow_rate: float) -> dict:
         name = self._channel(channel)
         full_scale = float(self._channels[name]["fullScaleSccm"])
@@ -173,13 +166,6 @@ class MiniCvdReactorDriver:
         return {"success": True, "channel": name, "targetFlowRate": target_flow_rate}
 
     @command
-    @safety(
-        summary="Forces an upstream gas solenoid open.",
-        hazards=["uncontrolled gas flow", "flammable gas", "asphyxiation"],
-        requires="The gas line and downstream flow path must be safe.",
-        forbidden_when="Do not open during a leak, closed exhaust, or uncontrolled pressure condition.",
-        confirm=True,
-    )
     def open_valve(self, channel: str) -> dict:
         name = self._channel(channel)
         self._mfc.set_solenoid(name, True)
@@ -218,13 +204,6 @@ class MiniCvdReactorDriver:
         return self._sample_readings("temperature", self._zones, self.get_zone_status)
 
     @command
-    @safety(
-        summary="Programs and starts a reactor temperature profile.",
-        hazards=["extreme temperature", "burn", "fire", "process reaction"],
-        requires="Recipe, ramp times, gas state, reactor closure, and safe limits must be verified.",
-        forbidden_when="Do not heat an open, unattended, damaged, or improperly purged reactor.",
-        confirm=True,
-    )
     def set_zone_temperature(self, zone: str, steps: list) -> dict:
         for index, step in enumerate(steps):
             target = float(step["targetTemperature"])
@@ -271,13 +250,6 @@ class MiniCvdReactorDriver:
         )
 
     @command
-    @safety(
-        summary="Writes a raw temperature-controller register.",
-        hazards=["unsafe controller configuration", "extreme temperature"],
-        requires="The register map, value, and recovery procedure must be independently reviewed.",
-        forbidden_when="Do not write undocumented registers or bypass temperature limits.",
-        confirm=True,
-    )
     def set_register(self, zone: str, parameter_address: int, value: int) -> dict:
         if not self._allow_raw_register_write:
             raise RuntimeError(

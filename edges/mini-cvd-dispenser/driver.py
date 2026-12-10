@@ -63,13 +63,6 @@ class MiniCvdDispenserDriver:
         return dict(self._dose_progress)
 
     @command
-    @safety(
-        summary="Dispenses one powder cycle.",
-        hazards=["powder release"],
-        requires="A compatible vessel must be positioned under the dispenser.",
-        forbidden_when="Do not dose while the dispenser head or vessel area is obstructed.",
-        confirm=True,
-    )
     def dose_once(self) -> bool:
         """Dose one powder cycle and wait for completion."""
         with self._lock, self._service.session():
@@ -103,12 +96,6 @@ class MiniCvdDispenserDriver:
             self._service.set_vibration_time(VibrationTime(0x80 + seconds))
         return True
 
-    @command
-    def get_status1(self) -> dict:
-        """Read the dispenser configuration."""
-        with self._lock, self._service.session():
-            return self._read_status1()
-
     def _read_status1(self) -> dict:
         status1 = self._service.query_status1()
         return {
@@ -116,12 +103,6 @@ class MiniCvdDispenserDriver:
             "vibration_level": status1.vibration_level,
             "vibration_time_seconds": status1.vibration_time,
         }
-
-    @command
-    def get_status2(self) -> dict:
-        """Read the product, firmware, and cumulative cycle count."""
-        with self._lock, self._service.session():
-            return self._read_status2()
 
     def _read_status2(self) -> dict:
         status2 = self._service.query_status2()

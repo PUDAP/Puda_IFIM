@@ -105,45 +105,31 @@ class DispenserService:
         cycles: int,
         on_cycle_complete: Optional[Callable[[int], None]] = None,
     ) -> None:
-        """Trigger dosing for the given number of cycles (command 0x46).
+        """Run individually confirmed single-cycle commands (0x46, count=1).
 
-        The device must be re-triggered with the count reduced by one after
-        each step (N, N-1, ..., 1). Intermediate steps (remaining > 1) return
-        only an ACK. Cycle-complete ``0xF9`` is
-        emitted only after the final remaining=1 command.
-
-        Frame exchange:
-            remaining > 1:
-                TX  EF 46 <remaining> <chk> FE
-                RX  EF 46 <remaining> <chk> FE   ← echo / ACK
-                (settle ``dose_inter_cycle_s``; no 0xF9)
-            remaining == 1:
-                TX  EF 46 01 <chk> FE
-                RX  EF 46 01 <chk> FE            ← echo / ACK
-                RX  EF F9 00 F9 FE               ← cycle completion
+        Each cycle waits for its own ``0xF9`` completion before another
+        command is sent. An ACK alone never advances progress. Do not use
+        countdown batches: their final signal does not establish a per-cycle
+        completion count. Errors propagate without retrying physical dosing.
 
         Args:
-            cycles: Number of dosing cycles (1-99).
-            on_cycle_complete: Optional callback with the number of cycles
-                confirmed by cycle-completion feedback.
+            cycles: Number of single dosing cycles (1-99).
+            on_cycle_complete: Callback with the number of individually
+                confirmed cycles completed so far (1-based).
         """
         self._require_connection()
         if not 0x01 <= cycles <= 0x63:
             raise ValueError(f"cycles must be between 1 and 99, got {cycles}")
 
-        logger.info("Dosing %d cycle(s), countdown to remaining=1", cycles)
-        for remaining in range(cycles, 0, -1):
-            if remaining != cycles:
+        logger.info("Dosing %d individually confirmed cycle(s)", cycles)
+        for cycle in range(1, cycles + 1):
+            if cycle > 1:
                 time.sleep(self._config.command_delay_s)
-            cmd, _ = self._transport.send(Command.DOSE, remaining)
-            if remaining == 1:
-                self._consume_dose_cycle_response(cmd)
-            else:
-                self._expect_ack_skipping_f9(cmd, Command.DOSE)
-                time.sleep(self._config.dose_inter_cycle_s)
-        logger.info("Received one cycle-completion signal for %d requested cycles", cycles)
-        if on_cycle_complete is not None:
-            on_cycle_complete(1)
+            cmd, _ = self._transport.send(Command.DOSE, 1)
+            self._consume_dose_cycle_response(cmd)
+            logger.info("Dose cycle %d/%d confirmed", cycle, cycles)
+            if on_cycle_complete is not None:
+                on_cycle_complete(cycle)
 
     def dose_once(self) -> None:
         """Run a single final dose cycle via :meth:`dose`.

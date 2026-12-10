@@ -1,5 +1,6 @@
 """Run the direct-serial Mini CVD reactor PUDA edge."""
 
+import argparse
 import asyncio
 import logging
 import subprocess
@@ -44,7 +45,7 @@ class Config(BaseSettings):
         ]
 
 
-async def run() -> None:
+async def run(live_plot: bool = False) -> None:
     config = Config()
     driver = MiniCvdReactorDriver(
         aibus_port=config.reactor_aibus_port,
@@ -67,11 +68,25 @@ async def run() -> None:
     runner = EdgeRunner(nats_client=client, machine_driver=driver)
     await runner.connect()
     logger.info("Mini CVD reactor edge ready as %s", config.machine_id)
-    await runner.run()
+    async def show_plot():
+        try:
+            await driver.plot_live_graph()
+        except Exception:
+            logger.exception("Live plot unavailable")
+
+    plot_task = asyncio.create_task(show_plot()) if live_plot else None
+    try:
+        await runner.run()
+    finally:
+        if plot_task is not None:
+            plot_task.cancel()
+            await asyncio.gather(plot_task, return_exceptions=True)
 
 
 if __name__ == "__main__":
     if sys.platform == "win32" and not sys.flags.utf8_mode:
         # PUDA reads UTF-8 Tailscale JSON using Python's default encoding.
         raise SystemExit(subprocess.call([sys.executable, "-X", "utf8", *sys.argv]))
-    asyncio.run(run())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--live-plot", action="store_true", help="show live reactor telemetry")
+    asyncio.run(run(parser.parse_args().live_plot))

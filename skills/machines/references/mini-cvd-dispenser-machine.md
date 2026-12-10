@@ -32,4 +32,5 @@ COM10 at 19200 baud. Status telemetry publishes every 10 seconds. The serial ses
 ## Rules and restrictions
 
 - Use fresh telemetry to confirm controller communication when the stored connection flag is older. Confirm the vessel and clearance requirements before dosing. Report `cycle_count` as the device's reported count.
+- Use `dose_progress` for the current request's confirmed cycle count. If a dose fails or is unverified, check the dispensed amount before repeating it.
 - Compare telemetry timestamps with stored state. Report stale or missing data with its source.

@@ -24,7 +24,8 @@ Direct transport: USB serial, 19200 baud, fixed five-byte frames with start
 
 PUDA commands cover dose, single-dose, pause time, vibration level, vibration
 time, and complete status. `get_status` combines both controller queries.
-`dose` requires PUDA confirmation. `dose_once` runs without that prompt.
+`dose` requires PUDA confirmation and reports progress after each
+controller-confirmed cycle. `dose_once` runs without that prompt.
 
 ## Mini CVD loader
 
@@ -62,7 +63,9 @@ groups map to connection/status, real-time controls, motion and taught
 positions, overrides, and GRBL settings. Raw G-code is disabled by default.
 Feed and spindle overrides accept signed percentage-point adjustments and have
 separate reset commands. The `position` stream publishes live machine XYZ in
-millimetres every two seconds when coordinates are available.
+millimetres every two seconds when coordinates are available. A timed-out
+GRBL status read can be retried once. If status remains unknown, the driver
+clears cached coordinates and invalidates homing.
 
 ## Mini CVD reactor
 
@@ -76,7 +79,8 @@ local C# REST service has been removed.
 | Reactor safety | Health and emergency stop |
 
 Temperature and gas flow telemetry publish the successful zone or channel
-readings from each poll.
+readings from each poll. The reactor edge's optional `--live-plot` flag
+displays these measurements on the edge desktop.
 
 Startup opens both ports, reads each zone's AIBUS `dPt` scale, switches all
 MFCs to digital control, and queries device full scales. A failed full-scale

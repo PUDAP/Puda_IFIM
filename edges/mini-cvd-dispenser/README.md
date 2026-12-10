@@ -25,3 +25,10 @@ Commands: `dose`, `dose_once`, `set_pause_time`, `set_vibration_level`,
 `set_vibration_time`, `get_status`, and `shutdown`. PUDA requires confirmation
 for `dose`. `dose_once` runs a single cycle without a PUDA confirmation prompt.
 Position a compatible vessel and clear the dispenser head before either command.
+
+`dose` accepts 1 to 99 cycles. It sends one cycle at a time and waits for
+the controller's `0xF9` completion signal before starting the next cycle.
+The `dose_progress` stream publishes the requested and confirmed cycle
+counts and the current state every 0.5 seconds. An incomplete dose raises
+an error. Check the dispensed amount before deciding whether to run
+another dose.

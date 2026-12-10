@@ -55,6 +55,12 @@ class MiniCvdDispenserDriver:
                 raise
             state = "completed" if len(completed) == cycles else "unverified"
             self._dose_progress = {**self._dose_progress, "state": state}
+            if state != "completed":
+                raise RuntimeError(
+                    f"Powder dose unverified: requested {cycles} cycles, "
+                    f"confirmed {len(completed)} completion signals; "
+                    "the dispensed amount is uncertain. Do not retry automatically."
+                )
             return {**self._dose_progress, "progress": completed}
 
     @tlm_stream(interval=0.5, name="dose_progress")

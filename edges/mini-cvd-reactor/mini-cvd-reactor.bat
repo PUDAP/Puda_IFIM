@@ -7,7 +7,7 @@ if not exist ".env" (
     popd
     goto launch_failed
 )
-call uv run main.py
+call uv run main.py %*
 set "edge_exit_code=%errorlevel%"
 popd
 if "%edge_exit_code%"=="0" exit /b 0

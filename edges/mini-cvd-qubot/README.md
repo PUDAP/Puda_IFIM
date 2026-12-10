@@ -95,3 +95,18 @@ Opening the serial port leaves the piston stationary. Check status first and
 run `pipette_initialize_zero` with the tip removed
 before aspiration or dispensing. Stop any previous COM8 owner before starting
 the Qubot edge.
+
+### Windows launcher
+
+Run `mini-cvd-qubot.bat` from the edge folder. The launcher looks for
+`uv` on PATH and then in `%USERPROFILE%\.local\bin`. It pauses on
+configuration or launch errors so the message stays visible.
+
+### Serial status timeouts
+
+GRBL realtime status reads use up to four seconds per attempt and retry a
+timed-out read once, within an eight-second total budget (or the remaining
+caller deadline, if shorter). A persistent communication error invalidates
+homing and clears the cached coordinates. Motion commands are never retried
+automatically. If the controller remains silent, stop the workflow and
+diagnose the USB adapter/controller; reconnect and home only when safe.

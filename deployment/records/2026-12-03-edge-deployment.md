@@ -75,3 +75,16 @@ reactor (9), photoluminescence (1), and Dobot (5). Dobot tests used a mocked
 controller and checked startup order, the opt-out, and failure cleanup.
 Target-host rollout, live command registration, and physical behavior for
 these revisions remain unverified.
+
+## December 10 dispenser, Qubot, and reactor follow-up
+
+| Edge | Source changes |
+| --- | --- |
+| Dispenser | Sends one cycle at a time and waits for each controller completion signal before advancing the reported progress. An incomplete dose returns an error. |
+| Qubot | Retries a timed-out GRBL status query once within its deadline. A failed status exchange or a communication error during a checked command clears cached coordinates and invalidates homing. The Windows launcher falls back to the per-user uv install and pauses on errors. |
+| Reactor | The optional `--live-plot` flag opens a desktop graph with a rolling ten-minute view of measured zone temperatures and channel flows. The edge continues running when the graph closes. |
+
+Local verification passed for the dispenser (9 tests), Qubot (37), and
+reactor (9). The reactor CLI listed `--live-plot`, and the Tk graph
+rendered sample temperature and flow data. Target-host rollout and live
+hardware behavior remain unverified for these changes.

@@ -76,3 +76,11 @@ for `set_flow_rate`, `open_valve`, `set_zone_temperature`, or `set_register`.
 The runtime limits and configuration opt-ins above still apply. Source-only
 tests do not prove hardware readiness.
 
+
+## Live monitoring
+
+Run `uv run python main.py --live-plot` or
+`mini-cvd-reactor.bat --live-plot` from the edge folder. The graph requires
+Tkinter and an interactive desktop. It shows up to ten minutes of measured
+zone temperatures in degrees Celsius and channel flows in sccm from the existing
+telemetry polls. Closing the graph leaves the edge running.

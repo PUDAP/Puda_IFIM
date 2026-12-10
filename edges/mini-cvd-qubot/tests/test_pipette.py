@@ -241,7 +241,7 @@ def test_feed_override_stops_if_step_is_not_confirmed(controllers, monkeypatch):
     gantry.execute.side_effect = None
     gantry.execute.return_value = "<Idle|Ov:80,100,100>"
     clock = Mock()
-    clock.monotonic.side_effect = [0.0, 0.0, 0.0, 0.0, 0.0, 5.0]
+    clock.monotonic.side_effect = [0.0] * 9 + [5.0]
     monkeypatch.setattr(edge, "time", clock)
 
     with pytest.raises(TimeoutError, match="90%"):
@@ -312,7 +312,7 @@ def test_position_stream_advertises_and_reads_fresh_machine_coordinates(controll
     gantry.execute.side_effect = None
     gantry.execute.return_value = "<Run|MPos:12.5,-34,-56.75|FS:100,0>"
     assert driver.position_stream() == {"x": 12.5, "y": -34.0, "z": -56.75}
-    gantry.execute.assert_called_with("?", timeout=2.0)
+    gantry.execute.assert_called_with("?", timeout=edge.STATUS_ATTEMPT_TIMEOUT)
     gantry.execute.return_value = "<Idle|MPos:13,-35,-57|FS:0,0>"
     assert driver.position_stream() == {"x": 13.0, "y": -35.0, "z": -57.0}
     assert driver.status_stream()["MPos"] == [13.0, -35.0, -57.0]
@@ -395,3 +395,50 @@ def test_full_dispense_stops_before_blowout_if_outward_move_is_short(controllers
 
     assert not any(call.args == ("RB",) for call in pipette.execute.call_args_list)
     assert not driver.snapshot()["pipette_initialized"]
+
+
+def test_status_recovers_from_one_serial_timeout(controllers):
+    from serial import SerialTimeoutException
+
+    gantry, _ = controllers
+    driver = MiniCvdQubotDriver("COM4")
+    driver.home()
+    gantry.execute.reset_mock()
+    gantry.execute.side_effect = [
+        SerialTimeoutException("transient USB timeout"),
+        "<Idle|MPos:0,0,0>",
+    ]
+    assert driver.get_status()["state"] == "Idle"
+    assert driver.snapshot()["homed"]
+    assert [call.args[0] for call in gantry.execute.call_args_list] == ["?", "?"]
+
+
+def test_persistent_serial_timeout_invalidates_homing_and_stale_position(controllers):
+    from serial import SerialTimeoutException
+
+    gantry, _ = controllers
+    driver = MiniCvdQubotDriver("COM4")
+    driver.home()
+    gantry.execute.reset_mock()
+    gantry.execute.side_effect = SerialTimeoutException("controller silent")
+    with pytest.raises(SerialTimeoutException, match="controller silent"):
+        driver.get_status()
+    assert driver.snapshot()["status"] == {"state": "Unknown", "error": "controller silent"}
+    assert not driver.snapshot()["homed"]
+    assert [call.args[0] for call in gantry.execute.call_args_list] == ["?", "?"]
+    assert driver.position_stream() is None
+
+
+def test_motion_ack_timeout_is_not_retried(controllers):
+    from serial import SerialTimeoutException
+
+    gantry, _ = controllers
+    driver = MiniCvdQubotDriver("COM4")
+    driver.home()
+    gantry.execute.reset_mock()
+    gantry.execute.side_effect = SerialTimeoutException("lost acknowledgement")
+    with pytest.raises(SerialTimeoutException):
+        driver._checked("G0 X10")
+    gantry.execute.assert_called_once_with("G0 X10", timeout=15.0)
+    assert not driver.snapshot()["homed"]
+    assert driver.snapshot()["status"]["state"] == "Unknown"

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import threading
 import time
@@ -18,6 +19,7 @@ from qubot.end_effector.satorius import SatoriusController
 from qubot.gantry import Frame, GrblHALController
 from qubot.geometry import Position
 from qubot.labware import Deck, get_available_labware
+from serial import SerialException, SerialTimeoutException
 from serial.tools import list_ports
 
 
@@ -32,6 +34,9 @@ FRAME = Frame(
 )
 SOFT_LIMITS = None
 DEFAULT_Z_CLEARANCE = -10.0
+STATUS_ATTEMPT_TIMEOUT = 4.0
+STATUS_READ_BUDGET = 8.0
+logger = logging.getLogger(__name__)
 
 # Pipette
 PIPETTE_MODEL = RLineModel.UL_5_200
@@ -177,7 +182,12 @@ class MiniCvdQubotDriver:
             raise RuntimeError("Qubot has not been homed in this edge session")
 
     def _checked(self, line: str, timeout: float = 15.0) -> str:
-        response = self._gantry.execute(line, timeout=timeout)
+        try:
+            response = self._gantry.execute(line, timeout=timeout)
+        except (SerialException, TimeoutError) as exc:
+            # An acknowledged motion outcome cannot be assumed after a lost reply.
+            self._mark_status_unknown(exc)
+            raise
         lines = response.splitlines()
         if (
             not lines
@@ -191,7 +201,7 @@ class MiniCvdQubotDriver:
     def _wait_idle(self, timeout: float, poll_interval: float = 0.05, *, allow_alarm: bool = False) -> dict:
         deadline = time.monotonic() + timeout
         while (remaining := deadline - time.monotonic()) > 0:
-            status = self._read_status(min(remaining, 2.0))
+            status = self._read_status(min(remaining, STATUS_READ_BUDGET))
             if status["state"] == "Idle" or (allow_alarm and status["state"] == "Alarm"):
                 return status
             if status["state"] in {"Alarm", "Door"}:
@@ -206,16 +216,39 @@ class MiniCvdQubotDriver:
         with self._lock:
             return self._wait_idle(timeout, poll_interval)
 
-    def _read_status(self, timeout: float = 2.0) -> dict:
-        response = self._gantry.execute("?", timeout=timeout)
-        match = re.search(r"<[^<>]+>", response)
-        if match is None:
-            raise RuntimeError(f"Invalid GRBL status: {response!r}")
-        status = parse_status(match.group())
-        self._last_status = status
-        if status["state"] == "Alarm":
-            self._homed = False
-        return status
+    def _mark_status_unknown(self, exc: Exception) -> None:
+        self._homed = False
+        self._last_status = {"state": "Unknown", "error": str(exc)}
+
+    def _read_status(self, timeout: float = STATUS_READ_BUDGET) -> dict:
+        """Retry only the read-only GRBL realtime status query within its budget."""
+        deadline = time.monotonic() + timeout
+        try:
+            for attempt in range(2):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("GRBL status query deadline expired")
+                try:
+                    response = self._gantry.execute(
+                        "?", timeout=min(remaining, STATUS_ATTEMPT_TIMEOUT)
+                    )
+                except (SerialTimeoutException, TimeoutError):
+                    if attempt == 1 or time.monotonic() >= deadline:
+                        raise
+                    logger.warning("GRBL status query timed out; retrying read-only query once")
+                    continue
+                match = re.search(r"<[^<>]+>", response)
+                if match is None:
+                    raise RuntimeError(f"Invalid GRBL status: {response!r}")
+                status = parse_status(match.group())
+                self._last_status = status
+                if status["state"] == "Alarm":
+                    self._homed = False
+                return status
+        except (SerialException, TimeoutError, RuntimeError, ValueError) as exc:
+            self._mark_status_unknown(exc)
+            raise
+        raise AssertionError("Unreachable status retry state")
 
     def _axis_words(self, coordinates, *, relative: bool, position: Position | None = None) -> list[str]:
         if relative and position is None:
@@ -315,7 +348,7 @@ class MiniCvdQubotDriver:
                 return {"state": "Disconnected"}
             try:
                 return self._read_status()
-            except (RuntimeError, TimeoutError, ValueError) as exc:
+            except (RuntimeError, ValueError) as exc:
                 self._last_status = {"state": "Unknown", "error": str(exc)}
                 return self._last_status
 
@@ -323,8 +356,8 @@ class MiniCvdQubotDriver:
     def status_stream(self) -> dict | None:
         try:
             return self.get_status()
-        except Exception:
-            return None
+        except (SerialException, TimeoutError):
+            return self._last_status.copy()
 
     @command
     def home(self, timeout: float = 60.0) -> dict:
@@ -478,7 +511,7 @@ class MiniCvdQubotDriver:
     def _wait_for_override(self, name: str, status_index: int, expected: int | None = None) -> int:
         deadline = time.monotonic() + 5.0
         while (remaining := deadline - time.monotonic()) > 0:
-            overrides = self._read_status(min(remaining, 2.0)).get("Ov")
+            overrides = self._read_status(min(remaining, STATUS_READ_BUDGET)).get("Ov")
             if isinstance(overrides, list) and len(overrides) > status_index:
                 value = overrides[status_index]
                 if value.is_integer() and (expected is None or value == expected):

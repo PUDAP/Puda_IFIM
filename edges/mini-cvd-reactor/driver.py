@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import threading
+from collections import deque
+from time import monotonic
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
@@ -55,6 +58,7 @@ class MiniCvdReactorDriver:
         self._allow_raw_register_write = allow_raw_register_write
         self._lock = threading.RLock()
         self._telemetry_errors: dict[tuple[str, str], str] = {}
+        self._plot_samples = None
         if auto_connect:
             self.connect()
 
@@ -144,7 +148,33 @@ class MiniCvdReactorDriver:
             else:
                 if self._telemetry_errors.pop(key, None) is not None:
                     logger.info("%s telemetry read recovered for %s", stream, name)
+        samples = self._plot_samples
+        if samples is not None:
+            field = "actualTemperature" if stream == "temperature" else "actualFlowRate"
+            samples.append((monotonic(), stream, {n: r[field] for n, r in readings.items()}))
         return readings or None
+
+    async def plot_live_graph(self) -> None:
+        """Display the latest ten minutes of telemetry on the edge desktop."""
+        import tkinter as tk
+        from live_graph import ReactorGraph
+
+        window = tk.Tk()
+        samples = deque(maxlen=600)
+        try:
+            graph = ReactorGraph(window, self._zones, self._channels)
+            self._plot_samples = samples
+            closed = asyncio.Event()
+            window.protocol("WM_DELETE_WINDOW", closed.set)
+            while not closed.is_set():
+                while samples:
+                    graph.add(*samples.popleft())
+                graph.draw(monotonic())
+                window.update()
+                await asyncio.sleep(0.5)
+        finally:
+            self._plot_samples = None
+            window.destroy()
 
     @command
     def set_flow_rate(self, channel: str, target_flow_rate: float) -> dict:

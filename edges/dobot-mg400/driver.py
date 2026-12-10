@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict
+from math import isfinite
 import re
 import threading
 import time
@@ -17,12 +18,26 @@ from positions import DEFAULT_Z_SAFE, HOME_SLOT, HOME_WELL, get_position, go_to_
 class DobotMg400Driver:
     """Controls a Dobot MG400 directly through its dashboard, motion, and feedback TCP ports."""
 
-    def __init__(self, robot_ip: str, positions_file: str, timeout: float = 10.0, bot=None):
-        self._bot = bot or Dobot(robot_ip, timeout=timeout)
+    def __init__(
+        self, robot_ip: str, positions_file: str, timeout: float = 10.0, bot=None,
+        *, home_on_startup: bool = False,
+    ):
         self._positions = load_positions(positions_file)
+        if home_on_startup:
+            home = get_position(self._positions, HOME_SLOT, HOME_WELL)
+            if not all(map(isfinite, (home.x, home.y, home.z, home.r))):
+                raise ValueError("Home/A1 coordinates must be finite")
+        self._bot = bot or Dobot(robot_ip, timeout=timeout)
         self._initialized = False
         self._mode: int | None = None
         self._lock = threading.RLock()
+        if home_on_startup:
+            try:
+                self.initialize_robot()
+                self.home()
+            except BaseException:
+                self.shutdown()
+                raise
 
     def _require_initialized(self) -> None:
         if not self._initialized:

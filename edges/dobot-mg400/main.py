@@ -20,6 +20,7 @@ class Config(BaseSettings):
     nats_servers: str
     dobot_robot_ip: str
     dobot_timeout: float
+    dobot_home_on_startup: bool = True
     positions_file: str
     puda_nats_ca: str
     puda_e2e_key_file: str
@@ -32,7 +33,10 @@ class Config(BaseSettings):
 
 async def run() -> None:
     config = Config()
-    driver = DobotMg400Driver(config.dobot_robot_ip, config.positions_file, config.dobot_timeout)
+    driver = DobotMg400Driver(
+        config.dobot_robot_ip, config.positions_file, config.dobot_timeout,
+        home_on_startup=config.dobot_home_on_startup,
+    )
     client = EdgeNatsClient(servers=config.nats_server_list, machine_id=config.machine_id, ca_file=config.puda_nats_ca, e2e_key_file=config.puda_e2e_key_file)
     runner = EdgeRunner(nats_client=client, machine_driver=driver)
     await runner.connect()

@@ -63,6 +63,15 @@ The photoluminescence driver update removes confirmation metadata from
 `lac_configure`. XY moves still require successful homing. XY, Z piezo, and
 LAC movement commands retain confirmation.
 
+The Dobot MG400 edge now initializes with User 0, Tool 0, and a 10% speed
+factor by default. It moves to the taught `Home/A1` pose using the existing
+Z-clearance sequence and waits for the final motion `Sync` before connecting
+to NATS. If initialization or homing fails, startup closes the controller
+connections and exits. `DOBOT_HOME_ON_STARTUP=false` disables both startup
+actions. See the [Dobot edge README](../../edges/dobot-mg400/README.md).
+
 Local tests passed on December 10 for Qubot (34), dispenser (2), loader (1),
-reactor (9), and photoluminescence (1). Target-host rollout, live command
-registration, and physical behavior for these revisions remain unverified.
+reactor (9), photoluminescence (1), and Dobot (5). Dobot tests used a mocked
+controller and checked startup order, the opt-out, and failure cleanup.
+Target-host rollout, live command registration, and physical behavior for
+these revisions remain unverified.

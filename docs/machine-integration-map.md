@@ -101,8 +101,9 @@ Any host running the Dobot edge needs direct TCP reachability to all three
 robot ports. PC 101 is the documented host. During December 3 checks, PC 102
 could reach NATS but could not reach the robot.
 
-Startup opens TCP connections only. Motion is blocked until
-`initialize_robot` succeeds in the current edge session.
+Startup initializes the robot and moves to the taught `Home/A1` pose before
+connecting to NATS. With `DOBOT_HOME_ON_STARTUP=false`, motion stays blocked
+until `initialize_robot` succeeds in the current edge session.
 
 ## Photoluminescence
 

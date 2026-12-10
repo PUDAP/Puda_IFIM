@@ -175,6 +175,7 @@ driver.py -> dobot_core --+-> motion TCP 30003
 | dobot_core/__init__.py | Public TCP package exports. |
 | dobot_core/robot.py | Dashboard/motion sockets, reply errors, binary feedback, connection ownership, and locking. |
 | tests/test_positions.py | Confirms Home and position data. |
+| tests/test_startup.py | Checks initialization, Home motion, NATS connection order, opt-out, and failure cleanup with a mocked controller. |
 
 ## Mini CVD reactor
 

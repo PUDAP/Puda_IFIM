@@ -157,7 +157,7 @@ Keep the referenced certificates and keys outside this repository.
 | `mini_cvd_force_sensor` | Verify COM7 and COM3 and review both sensors' Modbus settings and force scales in `.env`. |
 | `mini-cvd-qubot` | Verify COM4, the rLine end effector on COM8, and taught positions. Keep `ALLOW_RAW_GCODE=false` unless explicitly required. |
 | `mini-cvd-dispenser` | Verify COM10, 19200 baud, and that no SiLA process owns the port. |
-| `dobot-mg400` | Verify the robot IP, all three TCP ports, and `config/positions.csv`. |
+| `dobot-mg400` | Verify the robot IP, all three TCP ports, and the `Home/A1` path in `config/positions.csv`. Startup initializes and homes the robot by default. |
 | `photoluminescence` | Verify all vendor DLL paths, device serials, COM ports, travel limits, and output folder. Install the camera SDK with `uv pip install <vendor-sdk.zip>`. |
 
 Each [edge README](edges/README.md) documents its commands and hardware safety

@@ -17,6 +17,7 @@ Use this reference for `machine_id: "dobot-mg400"`.
 - `get_robot_mode` reads the controller mode.
 - `read_feedback` and `feedback` telemetry report pose, joints, and robot state.
 - The driver advertises initialization, movement, taught positions, and I/O commands.
+- By default, startup initializes the robot and completes the taught `Home/A1` move before connecting to NATS. `DOBOT_HOME_ON_STARTUP=false` disables both startup actions.
 
 ## Status and command example
 

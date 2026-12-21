@@ -67,6 +67,16 @@ heating control, or when the driver restarts. Other alarm flags remain visible.
   REACTOR_ALLOW_RAW_REGISTER_WRITE=true.
 - Positive MFC setpoints below 2% of device full scale are rejected.
 - Solenoid writes require the exact eight-byte Modbus FC05 echo.
+- To start flow, open the channel and set a positive target. If the target was
+  set first, opening the valve reapplies it using the manufacturer’s Run order.
+  Allow at least 25 seconds for the command that starts flow. It checks digital
+  mode and samples the controller’s flow and valve-drive reply. Verification
+  requires five seconds within ±5% of target during a 15-second settling window.
+  A failed check attempts to close that channel and set its target to zero.
+  An acknowledged setpoint on a closed or untracked valve returns
+  `flowVerified: false`. The check covers startup only.
+- `get_flow_diagnostics(channel)` reads control mode, measured flow in sccm,
+  controller status, and regulating-valve drive percentage.
 - Temperature-program partial writes issue a stop command.
 - Emergency stop attempts to stop both temperature zones and close all three
   upstream gas solenoids.
@@ -84,3 +94,22 @@ Run `uv run python main.py --live-plot` or
 Tkinter and an interactive desktop. It shows up to ten minutes of measured
 zone temperatures in degrees Celsius and channel flows in sccm from the existing
 telemetry polls. Closing the graph leaves the edge running.
+
+## Experiment files
+
+Call `start_experiment_recording()` before the run. The edge records its
+two-second temperature and gas flow polls even with the live graph closed.
+Call `export_experiment_results()` after cooldown or once an interrupted run
+is safe. It returns `experiment_id`, absolute edge-local paths `plot_file`
+(PNG) and `csv_file`, total sensor rows `rows`, and failed readings `missing`.
+Files share the experiment ID in `MAT-GDT/` in the workspace,
+beside the `Puda_IFIM` repository.
+
+Each CSV row contains UTC poll completion time, elapsed seconds, stream,
+sensor, gas where applicable, measured value, target and unit. A failed
+read leaves values blank and creates a gap in the graph. Flow targets
+are the driver's tracked setpoints.
+
+The edge keeps one run in memory until export. Export before restarting
+the edge or starting another recording. If no poll has finished, wait
+for telemetry and retry. A failed file write retains the run for retry.

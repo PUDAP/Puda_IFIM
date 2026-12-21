@@ -7,12 +7,13 @@ import json
 import logging
 import threading
 from collections import deque
-from time import monotonic
+from time import monotonic, sleep
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from puda import command, machine_state, safety, tlm_stream
 
+from experiment import ExperimentRecorder
 from reactor_core import AibusDevice, MfcSerialDevice, TemperatureController
 
 
@@ -34,6 +35,7 @@ class MiniCvdReactorDriver:
         mfc=None,
         temperature=None,
         auto_connect: bool = True,
+        output_dir: str | Path = Path(__file__).resolve().parents[3] / "MAT-GDT",
         allow_unstable_temperature: bool = False,
         allow_raw_register_write: bool = False,
     ) -> None:
@@ -54,11 +56,14 @@ class MiniCvdReactorDriver:
         self._mfc = mfc or MfcSerialDevice(mfc_port, self._channels, mfc_baudrate)
         self._temperature = temperature or TemperatureController(self._aibus, self._zones)
         self._setpoints = {name: 0.0 for name in self._channels}
+        # An entry records an acknowledged open. Replacing it cancels an older check.
+        self._open_channels: dict[str, object] = {}
         self._temperature_limit = 1100.0 if allow_unstable_temperature else 1050.0
         self._allow_raw_register_write = allow_raw_register_write
         self._lock = threading.RLock()
         self._telemetry_errors: dict[tuple[str, str], str] = {}
         self._plot_samples = None
+        self._experiment = ExperimentRecorder(Path(output_dir))
         if auto_connect:
             self.connect()
 
@@ -123,6 +128,16 @@ class MiniCvdReactorDriver:
         }
 
     @command
+    def get_flow_diagnostics(self, channel: str) -> dict:
+        """Read control mode, measured flow and regulating-valve drive from the MFC."""
+        name = self._channel(channel)
+        with self._lock:
+            mode = self._mfc.read_control_mode(name)
+            reading, drive = self._mfc.read_flow_and_drive(name)
+        return {"channel": name, "controlMode": mode, "actualFlowRate": reading.sccm,
+                "unit": "sccm", "flowStatus": reading.status, "valveDrivePercent": drive}
+
+    @command
     def get_gas_flow_rates(self) -> dict:
         """Return actual and target flow rates for all configured channels."""
         return {name: self.get_channel_status(name) for name in self._channels}
@@ -135,6 +150,8 @@ class MiniCvdReactorDriver:
     def _sample_readings(
         self, stream: str, names: Iterable[str], read: Callable[[str], dict]
     ) -> dict | None:
+        names = tuple(names)
+        poll_start = monotonic()
         readings = {}
         for name in names:
             key = (stream, name)
@@ -148,11 +165,22 @@ class MiniCvdReactorDriver:
             else:
                 if self._telemetry_errors.pop(key, None) is not None:
                     logger.info("%s telemetry read recovered for %s", stream, name)
+        self._experiment.record(poll_start, stream, names, readings)
         samples = self._plot_samples
         if samples is not None:
             field = "actualTemperature" if stream == "temperature" else "actualFlowRate"
             samples.append((monotonic(), stream, {n: r[field] for n, r in readings.items()}))
         return readings or None
+
+    @command
+    def start_experiment_recording(self) -> dict:
+        """Start recording temperature and gas flow from existing telemetry polls."""
+        return self._experiment.start()
+
+    @command
+    def export_experiment_results(self) -> dict:
+        """Finish recording and return the edge-local PNG and CSV paths."""
+        return self._experiment.export()
 
     async def plot_live_graph(self) -> None:
         """Display the latest ten minutes of telemetry on the edge desktop."""
@@ -191,20 +219,90 @@ class MiniCvdReactorDriver:
                 "(2% of full scale)"
             )
         with self._lock:
-            self._mfc.set_flow(name, target_flow_rate)
-            self._setpoints[name] = target_flow_rate
-        return {"success": True, "channel": name, "targetFlowRate": target_flow_rate}
+            opened = name in self._open_channels
+            if opened:
+                self._open_channels[name] = object()
+            if not opened or target_flow_rate == 0:
+                self._mfc.set_flow(name, target_flow_rate)
+                self._setpoints[name] = target_flow_rate
+                return {"success": True, "channel": name, "targetFlowRate": target_flow_rate,
+                        "flowVerified": False}
+            operation = self._open_channels[name]
+        return self._run_open_flow(name, target_flow_rate, operation)
 
     @command
     def open_valve(self, channel: str) -> dict:
         name = self._channel(channel)
-        self._mfc.set_solenoid(name, True)
-        return {"success": True, "channel": name, "open": True}
+        with self._lock:
+            self._mfc.set_solenoid(name, True)
+            operation = self._open_channels[name] = object()
+            target = self._setpoints[name]
+        if target > 0:
+            result = self._run_open_flow(name, target, operation)
+            return {**result, "open": True}
+        return {"success": True, "channel": name, "open": True, "flowVerified": False}
+
+    def _run_open_flow(self, name: str, target: float, operation: object) -> dict:
+        """Apply the setpoint after opening, then measure stability without blocking a stop."""
+        try:
+            with self._lock:
+                if self._open_channels.get(name) is not operation:
+                    raise RuntimeError("gas command superseded")
+                mode = self._mfc.read_control_mode(name)
+                if mode != "digital":
+                    raise RuntimeError(f"{name} controller is in {mode} control mode")
+                self._mfc.set_flow(name, target)
+                self._setpoints[name] = target
+
+            deadline = monotonic() + 15
+            stable_since = None
+            while True:
+                with self._lock:
+                    if self._open_channels.get(name) is not operation:
+                        raise RuntimeError("gas command superseded")
+                    reading, drive = self._mfc.read_flow_and_drive(name)
+                now = monotonic()
+                if reading.status != "Normal":
+                    raise RuntimeError(f"{name} reported {reading.status} at {reading.sccm:g} sccm")
+                if abs(reading.sccm - target) <= target * 0.05:
+                    if stable_since is None:
+                        stable_since = now
+                    elif now - stable_since >= 5:
+                        return {"success": True, "channel": name, "targetFlowRate": target,
+                                "actualFlowRate": reading.sccm, "valveDrivePercent": drive,
+                                "flowVerified": True}
+                else:
+                    stable_since = None
+                if now >= deadline:
+                    raise RuntimeError(
+                        f"{name} did not hold {target:g} sccm within 5% for 5 seconds; "
+                        f"last flow {reading.sccm:g} sccm, valve drive {drive:g}%, mode {mode}"
+                    )
+                sleep(1)
+        except Exception as exc:
+            with self._lock:
+                if self._open_channels.get(name) is not operation:
+                    raise
+                errors = []
+                try:
+                    self.close_valve(name)
+                except Exception as stop_error:
+                    errors.append(f"close: {stop_error}")
+                try:
+                    self._mfc.set_flow(name, 0)
+                    self._setpoints[name] = 0
+                except Exception as stop_error:
+                    errors.append(f"set zero: {stop_error}")
+                if errors:
+                    raise RuntimeError(f"{exc}. Cleanup incomplete: {', '.join(errors)}") from exc
+            raise RuntimeError(f"{exc}. Valve close and zero setpoint acknowledged") from exc
 
     @command
     def close_valve(self, channel: str) -> dict:
         name = self._channel(channel)
-        self._mfc.set_solenoid(name, False)
+        with self._lock:
+            self._mfc.set_solenoid(name, False)
+            self._open_channels.pop(name, None)
         return {"success": True, "channel": name, "open": False}
 
     @command
@@ -215,7 +313,9 @@ class MiniCvdReactorDriver:
 
     @command
     def close_all_valves(self) -> dict:
-        self._mfc.close_all_solenoids()
+        with self._lock:
+            self._open_channels.clear()
+            self._mfc.close_all_solenoids()
         return {"success": True}
 
     @command
@@ -311,6 +411,20 @@ class MiniCvdReactorDriver:
             )
 
     @command
+    def estop(self) -> dict:
+        """Stop all zones/solenoids; raise after all attempts if any stop failed.
+
+        This synchronous SDK immediate handler preserves emergency_stop's
+        structured-result API while reporting partial failures as SDK errors.
+        """
+        result = self.emergency_stop()
+        if not result["success"]:
+            failures = "; ".join(f"{target}: {error}" for target, error in result["errors"].items())
+            raise RuntimeError(f"Reactor emergency stop incomplete: {failures}")
+        return result
+
+
+    @command
     def emergency_stop(self) -> dict:
         """Attempt to stop every zone and close every upstream gas solenoid."""
         errors: dict[str, str] = {}
@@ -321,7 +435,7 @@ class MiniCvdReactorDriver:
             except Exception as exc:
                 errors[f"temperature:{name}"] = str(exc)
         try:
-            self._mfc.close_all_solenoids()
+            self.close_all_valves()
         except Exception as exc:
             errors["gas"] = str(exc)
         return {"success": not errors, "errors": errors}
@@ -332,11 +446,13 @@ class MiniCvdReactorDriver:
         return True
 
     def _safe_disconnect(self) -> None:
-        for device in (self._mfc, self._aibus):
-            try:
-                device.disconnect()
-            except Exception:
-                pass
+        with self._lock:
+            self._open_channels.clear()
+            for device in (self._mfc, self._aibus):
+                try:
+                    device.disconnect()
+                except Exception:
+                    pass
 
     def _zone(self, zone: str) -> str:
         if zone not in self._zones:

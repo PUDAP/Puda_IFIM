@@ -124,13 +124,36 @@ class MfcSerialDevice:
             sccm = 0.0
         return FlowReading(sccm=sccm, status=self.STATUS.get(response[0], "Unknown"))
 
+    def read_control_mode(self, channel: str) -> str:
+        address = self._channel(channel)["address"]
+        reply = self._send_ascii(address, "RCM")
+        if reply in ("N1", "N01"):
+            return "digital"
+        if reply in ("N0", "N00"):
+            return "analog"
+        raise MfcProtocolError(f"unexpected RCM reply {reply!r}")
+
+    def read_flow_and_drive(self, channel: str) -> tuple[FlowReading, float]:
+        config = self._channel(channel)
+        reply = self._send_ascii(config["address"], "RFV")
+        fields = reply[1:].split("$")
+        if reply[:1] not in self.STATUS or len(fields) != 2 or not all(
+            1 <= len(field) <= 4 and all(c in "0123456789abcdefABCDEF" for c in field)
+            for field in fields
+        ):
+            raise MfcProtocolError(f"invalid RFV reply {reply!r}")
+        raw = int(fields[0], 16)
+        signed = raw - 0x10000 if raw & 0x8000 else raw
+        reading = FlowReading(signed * config["fullScaleSccm"] / 10000, self.STATUS[reply[0]])
+        return reading, int(fields[1], 16) / 100
+
     def set_flow(self, channel: str, target_sccm: float) -> None:
         if not self.digital_mode_ready:
             raise MfcProtocolError("MFC digital control mode is not ready")
         config = self._channel(channel)
         full_scale = float(config["fullScaleSccm"])
         raw = round(max(0.0, min(1.0, target_sccm / full_scale)) * 10000)
-        response = self._send_ascii(config["address"], "SFR", f"{raw:04X}")
+        response = self._send_ascii(config["address"], "SFR", f"{raw:X}")
         if response.strip().upper() != "OK":
             raise MfcProtocolError(f"MFC rejected SFR with {response!r}")
 

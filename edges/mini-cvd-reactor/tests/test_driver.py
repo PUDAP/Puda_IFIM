@@ -1,6 +1,7 @@
 import asyncio
+import csv
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from puda import EdgeNatsClient, EdgeRunner
@@ -62,7 +63,7 @@ class FakeMfc:
         return {"mfc1": 20.0, "mfc2": 200.0, "mfc3": 200.0}
 
 
-def make_driver():
+def make_driver(**kwargs):
     aibus = FakeAibus()
     mfc = FakeMfc()
     temperature = TemperatureController(
@@ -80,6 +81,7 @@ def make_driver():
         mfc=mfc,
         temperature=temperature,
         auto_connect=False,
+        **kwargs,
     )
 
 
@@ -179,6 +181,54 @@ def test_mfc_ascii_frame_matches_manual():
     assert MfcSerialDevice.build_command(7, "SFR", "1770") == b"\x0207SFR$1770\r"
 
 
+def test_argon_setpoint_and_diagnostics_match_device_protocol():
+    mfc = MfcSerialDevice("offline", {"mfc2": {"address": 8, "fullScaleSccm": 200}})
+    mfc.digital_mode_ready = True
+    mfc._send_ascii = Mock(side_effect=["OK", "N01", "N03E8$09C4", "N0056", "Ninvalid"])
+    mfc.set_flow("mfc2", 20)
+    mfc._send_ascii.assert_called_with(8, "SFR", "3E8")
+    assert mfc.read_control_mode("mfc2") == "digital"
+    assert mfc.read_flow_and_drive("mfc2") == (FlowReading(20, "Normal"), 25)
+    assert mfc.read_flow("mfc2").sccm == pytest.approx(1.72)
+    with pytest.raises(RuntimeError, match="invalid RFV"):
+        mfc.read_flow_and_drive("mfc2")
+
+
+@pytest.mark.parametrize("valve_first", [False, True])
+@pytest.mark.parametrize("sustained", [False, True])
+def test_argon_flow_requires_sustained_measurement(monkeypatch, valve_first, sustained):
+    driver = make_driver()
+    device = driver._mfc = Mock()
+    device.read_control_mode.return_value = "digital"
+    clock = [0]
+    monkeypatch.setattr("driver.monotonic", lambda: clock[0])
+    monkeypatch.setattr("driver.sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    device.read_flow_and_drive.side_effect = lambda channel: (
+        FlowReading(19.5 if sustained or clock[0] == 0 else 1.72, "Normal"), 22.5
+    )
+    def set_target():
+        return driver.set_flow_rate("mfc2", 20)
+
+    def open_argon():
+        return driver.open_valve("mfc2")
+
+    first, second = (open_argon, set_target) if valve_first else (set_target, open_argon)
+    assert first()["flowVerified"] is False
+    if sustained:
+        result = second()
+        assert result["flowVerified"] and result["actualFlowRate"] == 19.5
+    else:
+        with pytest.raises(RuntimeError, match="last flow 1.72.*valve drive 22.5%"):
+            second()
+        device.set_solenoid.assert_called_with("mfc2", False)
+        device.set_flow.assert_called_with("mfc2", 0)
+        assert driver._setpoints["mfc2"] == 0
+    writes = [(name, args) for name, args, _ in device.mock_calls
+              if name in ("set_solenoid", "set_flow")]
+    opened = writes.index(("set_solenoid", ("mfc2", True)))
+    assert writes[opened + 1] == ("set_flow", ("mfc2", 20))
+
+
 def test_temperature_program_stops_at_last_recipe_temperature():
     device = FakeAibus()
     controller = TemperatureController(
@@ -243,3 +293,47 @@ def test_al1_is_filtered_only_during_confirmed_passive_cooldown(monkeypatch):
     controller.set_program("zoneA", [{"targetTemperature": 30, "rampTime": 1}])
     controller.stop("zoneA")
     assert controller.read_status("zoneA")["al1Active"]
+
+
+def test_record_and_export_experiment(tmp_path, monkeypatch):
+    from PIL import Image
+
+    driver = make_driver(output_dir=tmp_path)
+
+    def read_flow(channel):
+        if channel == "mfc1":
+            raise TimeoutError("no reading")
+        return FlowReading(sccm=12.5, status="Normal")
+
+    monkeypatch.setattr(driver._mfc, "read_flow", read_flow, raising=False)
+    driver.temperature_stream()
+    run = driver.start_experiment_recording()
+    with pytest.raises(RuntimeError, match="current recording"):
+        driver.start_experiment_recording()
+    with pytest.raises(RuntimeError, match="No telemetry"):
+        driver.export_experiment_results()
+    driver.temperature_stream()
+    driver.gas_flow_stream()
+    result = driver.export_experiment_results()
+    assert result["experiment_id"] == run["experiment_id"]
+    assert result["rows"] == 5
+    assert result["missing"] == 1
+    with open(result["csv_file"], newline="") as file:
+        rows = {row["sensor"]: row for row in csv.DictReader(file)}
+    assert rows["zoneA"]["actual"] == "25.0"
+    assert rows["zoneA"]["unit"] == "degC"
+    assert rows["mfc1"]["actual"] == ""
+    assert rows["mfc2"]["actual"] == "12.5"
+    assert rows["mfc2"]["target"] == "0.0"
+    assert rows["mfc2"]["gas"] == "Ar"
+    with Image.open(result["plot_file"]) as image:
+        assert image.format == "PNG"
+        image.verify()
+    with pytest.raises(RuntimeError, match="No active"):
+        driver.export_experiment_results()
+    driver.start_experiment_recording()
+    driver.temperature_stream()
+    second = driver.export_experiment_results()
+    assert second["rows"] == 2
+    assert second["plot_file"] != result["plot_file"]
+    assert len(list(tmp_path.iterdir())) == 4

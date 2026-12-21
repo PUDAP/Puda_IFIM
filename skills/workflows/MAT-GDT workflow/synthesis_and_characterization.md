@@ -2,7 +2,7 @@
 
 Run precursor loading and synthesis, then transfer and characterization, as one job. Use the same command signatures as [Precursor loading and synthesis](precursor_loading_and_synthesis.md) and [Transfer and characterization](transfer_and_characterization.md). Keep each machine out of a shared fixture until its current owner is clear.
 
-The Dobot parameter is `z_safe`. Use `z_safe=40` for every Dobot move, including wafer, CVD, `PL/A1`, and home. That is the clearance configured on the `dobot-mg400` edge. Qubot moves use `z_safe=-10`, the clearance configured on the `mini-cvd-qubot` edge. Vacuum is `set_digital_output(index=1, status, immediate=true)` after the wired polarity is verified. Confirm each physical grip and release before the next move.
+The Dobot parameter is `z_safe`. Use `z_safe=40` for every Dobot move, including wafer, CVD, `PL/A1`, and home. That is the clearance configured on the `dobot-mg400` edge. Qubot moves use `z_safe=-10`, the clearance configured on the `mini-cvd-qubot` edge. For the later PL transfer and sample return, verify the wired vacuum polarity before using `set_digital_output(index=1, status, immediate=true)`. Confirm each physical grip and release before the next move.
 
 ## Global pre-checks and homing
 
@@ -15,9 +15,10 @@ The Dobot parameter is `z_safe`. Use `z_safe=40` for every Dobot move, including
 
 ## Substrate loading
 
-1. Move `dobot-mg400` with `dobot-mg400.go_to_configured_position(slot="Wafer", well="A1", z_safe=40)`. At `Wafer/A1`, activate the vacuum pickup with `set_digital_output(index=1, status, immediate=true)` and confirm the substrate is held before leaving.
-2. Move `dobot-mg400` with `dobot-mg400.go_to_configured_position(slot="CVD", well="A1", z_safe=40)`. At `CVD/A1`, drop the vacuum with `set_digital_output(index=1, status, immediate=true)` and confirm the substrate is in the reactor before leaving.
-3. Move `dobot-mg400` with `dobot-mg400.go_to_configured_position(slot="Home", well="A1", z_safe=40)`. Leave the vacuum dropped and confirm the arm is clear.
+1. Confirm `CVD/A1` is clear and the vacuum tool is wired for active-high pickup on tool digital output 1.
+2. Call `dobot-mg400.pick_up(slot="Wafer", well="A1", z_safe=40)`. Confirm the tool holds the substrate before moving to the reactor.
+3. Call `dobot-mg400.place(slot="CVD", well="A1", z_safe=40)`. Confirm the substrate is released and seated in the reactor before moving the arm.
+4. Return the arm with `dobot-mg400.go_to_configured_position(slot="Home", well="A1", z_safe=40)` and confirm it is clear.
 
 ## Precursor loading
 

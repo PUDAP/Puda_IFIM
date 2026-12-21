@@ -2,7 +2,7 @@
 
 Use this phase for substrate loading, liquid and powder precursor dispensing, and the demo reactor run. The machines are `dobot-mg400`, `mini-cvd-qubot`, `mini-cvd-loader`, `mini-cvd-dispenser`, and `mini-cvd-reactor`.
 
-The Dobot parameter is `z_safe`, not `safe_Z`. Use `z_safe=40` for wafer, CVD, and Dobot home moves. That is the clearance configured on the `dobot-mg400` edge. Qubot moves use `z_safe=-10`, the clearance configured on the `mini-cvd-qubot` edge. Vacuum is `set_digital_output(index=1, status, immediate=true)` so the output changes at the current pose. Choose `status` only after the wired polarity is verified, then confirm the physical grip or release before the next move.
+The Dobot parameter is `z_safe`, not `safe_Z`. Use `z_safe=40` for wafer, CVD, and Dobot home moves. That is the clearance configured on the `dobot-mg400` edge. Qubot moves use `z_safe=-10`, the clearance configured on the `mini-cvd-qubot` edge.
 
 ## Pre-checks and homing
 
@@ -14,10 +14,10 @@ The Dobot parameter is `z_safe`, not `safe_Z`. Use `z_safe=40` for wafer, CVD, a
 
 ## Substrate loading
 
-1. Confirm `CVD/A1` is clear.
-2. Move `dobot-mg400` with `dobot-mg400.go_to_configured_position(slot="Wafer", well="A1", z_safe=40)`. At `Wafer/A1`, activate the vacuum pickup with `set_digital_output(index=1, status, immediate=true)` and confirm the substrate is held before leaving.
-3. Move `dobot-mg400` with `dobot-mg400.go_to_configured_position(slot="CVD", well="A1", z_safe=40)`. At `CVD/A1`, drop the vacuum with `set_digital_output(index=1, status, immediate=true)` and confirm the substrate is in the reactor before leaving.
-4. Move `dobot-mg400` with `dobot-mg400.go_to_configured_position(slot="Home", well="A1", z_safe=40)`. Leave the vacuum dropped and confirm the arm is clear.
+1. Confirm `CVD/A1` is clear and the vacuum tool is wired for active-high pickup on tool digital output 1.
+2. Call `dobot-mg400.pick_up(slot="Wafer", well="A1", z_safe=40)`. Confirm the tool holds the substrate before moving to the reactor.
+3. Call `dobot-mg400.place(slot="CVD", well="A1", z_safe=40)`. Confirm the substrate is released and seated in the reactor before moving the arm.
+4. Return the arm with `dobot-mg400.go_to_configured_position(slot="Home", well="A1", z_safe=40)` and confirm it is clear.
 
 ## Liquid precursor
 

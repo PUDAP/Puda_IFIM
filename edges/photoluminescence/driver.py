@@ -49,11 +49,13 @@ class PhotoluminescenceDriver:
 
     @command
     def led_status(self) -> dict:
-        """Read the LED current setpoint and last device error."""
+        """Read current setpoint (A), raw device status, output state and fault mask."""
         import LED_system
         handle = self._led()
-        error_code, error_message = LED_system.TLDC_errorQuery(handle)
-        return {"current_setpoint": LED_system.TLDC_getLedCurrentSetpoint(handle, LED_system.TLDC_ATTR_SET_VAL), "error_code": error_code, "error_message": error_message}
+        return {
+            **LED_system.read_led_health(handle),
+            "current_setpoint": LED_system.TLDC_getLedCurrentSetpoint(handle, LED_system.TLDC_ATTR_SET_VAL),
+        }
 
     @command
     def switch_led_output(self, enabled: bool) -> dict:

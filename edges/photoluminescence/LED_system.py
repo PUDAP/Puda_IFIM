@@ -33,7 +33,7 @@ ViStatus = ctypes.c_int32
 ViBoolean = ctypes.c_ubyte
 ViSession = ctypes.c_uint32
 ViInt16 = ctypes.c_int16
-ViInt32 = ctypes.c_int32
+ViUInt16 = ctypes.c_uint16
 ViReal64 = ctypes.c_double
 ViRsrc = ctypes.c_char_p
 ViChar = ctypes.c_char
@@ -71,14 +71,8 @@ def configure_tldc_driver(
     _dll.TLDC_close.restype = ViStatus
     _dll.TLDC_close.argtypes = [ViSession]
 
-    # ViStatus TLDC_errorQuery (ViSession instrumentHandle, ViPInt32 errorCode,
-    #                           ViChar _VI_FAR errorMessage[]);
-    _dll.TLDC_errorQuery.restype = ViStatus
-    _dll.TLDC_errorQuery.argtypes = [
-        ViSession,
-        ctypes.POINTER(ViInt32),
-        ctypes.c_char_p,
-    ]
+    _dll.TLDC_getDevStatus.restype = ViStatus
+    _dll.TLDC_getDevStatus.argtypes = [ViSession, ctypes.POINTER(ViUInt16)]
 
     # ViStatus TLDC_getLedInfo (ViSession instrumentHandle,
     #                           ViChar _VI_FAR LEDName[],
@@ -202,26 +196,37 @@ def TLDC_errorMessage(instrument_handle: int, status: int) -> str:
     raise NotImplementedError
 
 
-def TLDC_errorQuery(instrument_handle: int) -> Tuple[int, str]:
-    """
-    Wrapper for TLDC_errorQuery – returns (err_code, err_message).
-    """
+def TLDC_getDevStatus(instrument_handle: int) -> int:
+    """Read the 16-bit device register, checking the separate VISA return status."""
     _ensure_configured()
     assert _dll is not None
+    register = ViUInt16()
+    status = _dll.TLDC_getDevStatus(ViSession(instrument_handle), ctypes.byref(register))
+    if status != 0:
+        raise RuntimeError(f"TLDC_getDevStatus returned VISA status {status}")
+    return register.value
 
-    err_code = ViInt32(0)
-    buf_len = 256
-    buf = ctypes.create_string_buffer(buf_len)
 
-    status = _dll.TLDC_errorQuery(
-        ViSession(instrument_handle),
-        ctypes.byref(err_code),
-        buf,
-    )
+# Thorlabs FunctTLDC_getDevStatus.html specifies 0 for pass/active.
+# Output, mode and non-Thorlabs LED policy bits are not hardware faults.
+_DEVICE_FAULTS = {
+    0x0001: "Power input fault",
+    0x0002: "Internal voltage fault",
+    0x0004: "Device temperature fault",
+    0x0008: "Thorlabs LED not detected",
+    0x2000: "LED temperature above limit (DC22)",
+}
 
-    # Decode up to first NUL; ignore `status` here – caller can check error code
-    message = buf.value.decode("ascii", errors="ignore")
-    return int(err_code.value), message
+
+def read_led_health(instrument_handle: int) -> dict:
+    register = TLDC_getDevStatus(instrument_handle)
+    faults = [bit for bit in _DEVICE_FAULTS if register & bit]
+    return {
+        "device_status": register,
+        "output_enabled": not bool(register & 0x0100),
+        "error_code": sum(faults),
+        "error_message": ", ".join(_DEVICE_FAULTS[bit] for bit in faults),
+    }
 
 
 def TLDC_selfTest(instrument_handle: int) -> Tuple[int, str]:
@@ -297,11 +302,13 @@ def TLDC_getLedCurrentSetpoint(instrument_handle: int, attribute: int) -> float:
     assert _dll is not None
 
     value = ViReal64(0.0)
-    _ = _dll.TLDC_getLedCurrentSetpoint(
+    status = _dll.TLDC_getLedCurrentSetpoint(
         ViSession(instrument_handle),
         ViInt16(attribute),
         ctypes.byref(value),
     )
+    if status != 0:
+        raise RuntimeError(f"TLDC_getLedCurrentSetpoint returned VISA status {status}")
     return float(value.value)
 
 
@@ -359,11 +366,6 @@ def led_control(instrument_handle: int) -> None:
                         logger.info("LED turned ON successfully")
                     else:
                         logger.error("Failed to turn LED on. Status code: %s", status)
-                        try:
-                            err_code, err_msg = TLDC_errorQuery(instrument_handle)
-                            logger.error("Error Code: %s, Message: %s", err_code, err_msg)
-                        except Exception:
-                            pass
                 except Exception as e:
                     logger.exception("Error turning LED on: %s", e)
             elif user_input == 'off':
@@ -374,11 +376,6 @@ def led_control(instrument_handle: int) -> None:
                         logger.info("LED turned OFF successfully")
                     else:
                         logger.error("Failed to turn LED off. Status code: %s", status)
-                        try:
-                            err_code, err_msg = TLDC_errorQuery(instrument_handle)
-                            logger.error("Error Code: %s, Message: %s", err_code, err_msg)
-                        except Exception:
-                            pass
                 except Exception as e:
                     logger.exception("Error turning LED off: %s", e)
             else:
@@ -501,22 +498,18 @@ def main_initialization():
         )
 
         try:
-            err_code, err_msg = TLDC_errorQuery(instrument_handle)
-            if err_code != 0:
-                logger.warning("Device Error Code: %s, Message: %s", err_code, err_msg)
+            health = read_led_health(instrument_handle)
+            if health["error_code"]:
+                logger.warning("LED device fault (0x%04X): %s", health["device_status"], health["error_message"])
         except Exception:
-            pass
+            logger.exception("Could not read LED device status")
 
         logger.info("Device details retrieved successfully. Handle: %s", instrument_handle)
 
     except Exception as e:
         logger.exception("Error retrieving device details: %s", e)
         if instrument_handle is not None and instrument_handle != 0:
-            try:
-                err_code, err_msg = TLDC_errorQuery(instrument_handle)
-                logger.error("Error Code: %s, Message: %s", err_code, err_msg)
-            except Exception:
-                pass
+            TLDC_close(instrument_handle)
         return None
 
     return instrument_handle

@@ -1,7 +1,9 @@
 import logging
 import re
+import select
 import socket
 import threading
+import time
 from typing import Optional, Union
 
 import numpy as np
@@ -93,6 +95,13 @@ DASHBOARD_PORT = 29999
 MOVE_PORT = 30003
 FEED_PORT = 30004
 DEFAULT_TIMEOUT = 10.0
+KEEPALIVE_IDLE_SECONDS = 30
+
+
+def _enable_keepalive(sock: socket.socket) -> None:
+    """Probe idle TCP connections without sending controller commands."""
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, KEEPALIVE_IDLE_SECONDS)
 
 
 # ---------------------------------------------------------------------------
@@ -129,27 +138,74 @@ def _check_reply(reply: str) -> None:
 # Dashboard (port 29999) — control / configuration commands
 # ---------------------------------------------------------------------------
 
-class DobotDashboard:
-    """
-    Dashboard command interface for Dobot MG400 (port 29999).
-    Sends text commands and receives text replies delimited by ';'.
-    All public methods are thread-safe.
-    """
+class _TextChannel:
+    """One outstanding command per connection. Only explicit probes can recover."""
 
-    def __init__(self, ip: str, port: int = DASHBOARD_PORT, timeout: float = DEFAULT_TIMEOUT):
-        self.ip = ip
-        self.port = port
-        self._lock = threading.Lock()
+    def __init__(self, ip: str, port: int, timeout: float):
+        self.ip, self.port, self._timeout = ip, port, timeout
+        self._lock = threading.RLock()
         self._socket: Optional[socket.socket] = None
         self._recv_buf = b""
+        self._closed = False
+        self._last_reply = time.monotonic()
+        self.reconnects = 0
+        self.uncertain = False
+        self._connect()
+
+    def _connect(self):
+        sock = socket.create_connection((self.ip, self.port), self._timeout)
         try:
-            self._socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            self._socket.settimeout(timeout)
-            self._socket.connect((self.ip, self.port))
-            logger.info("Dashboard connected to %s:%d", self.ip, self.port)
-        except socket.error:
-            self.close()
+            _enable_keepalive(sock)
+        except OSError:
+            sock.close()
             raise
+        self._socket = sock
+        self._last_reply = time.monotonic()
+        logger.info("Connected %s:%d (reconnects=%d)", self.ip, self.port, self.reconnects)
+
+    def _discard(self, reason):
+        sock, self._socket = self._socket, None
+        self._recv_buf = b""
+        if sock is not None:
+            logger.warning("Dropping %s:%d after %.2fs since last reply/connect: %s",
+                           self.ip, self.port, time.monotonic() - self._last_reply, reason)
+            sock.close()
+
+    @property
+    def connected(self) -> bool:
+        # Never peek into a transaction that is waiting for its own reply.
+        if not self._lock.acquire(blocking=False):
+            return self._socket is not None
+        try:
+            sock = self._socket
+            if sock is None:
+                return False
+            try:
+                readable, _, exceptional = select.select([sock], [], [sock], 0)
+                if exceptional or readable:
+                    # A quiescent request/reply channel should have no pending data.
+                    data = sock.recv(1, socket.MSG_PEEK) if readable else None
+                    self._discard("unexpected idle data" if data else "idle EOF or reset")
+            except (OSError, ValueError) as exc:
+                self._discard(exc)
+            return self._socket is not None
+        finally:
+            self._lock.release()
+
+    def recover_idle(self):
+        """Replace a known dead idle channel without sending a command."""
+        with self._lock:
+            if not self._closed and not self.uncertain and not self.connected:
+                self.reconnects += 1
+                self._connect()
+
+    def close(self):
+        with self._lock:
+            self._closed = True
+            if self._socket is not None:
+                self._socket.close()
+                self._socket = None
+            self._recv_buf = b""
 
     def __del__(self):
         try:
@@ -157,37 +213,68 @@ class DobotDashboard:
         except Exception:
             pass
 
-    def close(self):
+    def _send_command(self, cmd: str, *, probe: bool = False) -> str:
         with self._lock:
-            if self._socket is not None:
+            if self._closed or (self._socket is None and not probe):
+                raise DobotError(f"Port {self.port} disconnected; verify state before continuing")
+            # Only a read or a pre-motion barrier can be repeated. Never repeat
+            # an output, motion, enable, or the Sync following a motion.
+            for attempt in range(2):
+                if self._socket is None:
+                    self.reconnects += 1
+                    self._connect()
                 try:
-                    self._socket.close()
-                finally:
-                    self._socket = None
-                    self._recv_buf = b""
-                    logger.debug("Dashboard socket closed for %s:%d", self.ip, self.port)
+                    reply = self._exchange(cmd)
+                    self._last_reply = time.monotonic()
+                    return reply
+                except DobotCommandError:
+                    raise
+                except (OSError, UnicodeError, DobotError) as exc:
+                    self._discard(exc)
+                    if probe and not attempt and isinstance(exc, OSError) and not isinstance(exc, TimeoutError):
+                        continue
+                    if not probe:
+                        self.uncertain = True
+                    raise DobotError(f"{cmd} outcome unknown ({exc}); port {self.port} closed, "
+                                     "no action replayed. Verify state before continuing.") from exc
 
-    def _send_command(self, cmd: str) -> str:
-        """Send a text command and return the full reply. Thread-safe."""
-        with self._lock:
-            if self._socket is None:
-                raise DobotError("Dashboard not connected")
-            logger.debug("Dashboard command: %s", cmd)
-            self._socket.sendall(cmd.encode("utf-8"))
-            return self._read_reply()
+    def _reply_timeout(self, cmd: str) -> float:
+        return max(self._timeout, 30.0) if cmd == "EnableRobot()" else self._timeout
 
-    def _read_reply(self) -> str:
-        """Read one ';' delimited reply; keep any trailing bytes for the next read."""
+    def _exchange(self, cmd: str) -> str:
+        sock = self._socket
+        timeout = self._reply_timeout(cmd)
+        deadline = time.monotonic() + timeout
+        sock.settimeout(timeout)
+        sock.sendall(cmd.encode("utf-8"))
         while b";" not in self._recv_buf:
-            chunk = self._socket.recv(1024)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("command reply deadline exceeded")
+            sock.settimeout(remaining)
+            chunk = sock.recv(1024)
             if not chunk:
-                raise DobotError("Dashboard connection closed unexpectedly")
+                raise ConnectionError("peer closed connection")
             self._recv_buf += chunk
-        frame, self._recv_buf = self._recv_buf.split(b";", 1)
+        frame, tail = self._recv_buf.split(b";", 1)
+        self._recv_buf = b""
         reply = frame.decode("utf-8").strip()
-        logger.debug("Dashboard reply from %s:%d: %s", self.ip, self.port, reply)
+        echo = re.fullmatch(r"-?\d+,\s*\{[^{}]*\},\s*(\w+)\(.*\)", reply)
+        if tail.strip() or not echo or echo[1].lower() != cmd.split("(")[0].lower():
+            raise DobotError(f"unexpected command reply {reply!r}")
+        sock.settimeout(self._timeout)
         _check_reply(reply)
         return reply
+
+
+class DobotDashboard(_TextChannel):
+    """Dashboard command interface for Dobot MG400 (port 29999)."""
+
+    def __init__(self, ip: str, port: int = DASHBOARD_PORT, timeout: float = DEFAULT_TIMEOUT):
+        super().__init__(ip, port, timeout)
+
+    def GetErrorID(self) -> str:
+        return self._send_command("GetErrorID()", probe=True)
 
     # ------ Lifecycle ------
 
@@ -226,7 +313,7 @@ class DobotDashboard:
         Query current robot operating mode.
         Reply format: ``'0,{5},RobotMode();'`` where the braced value is the mode.
         """
-        return self._send_command("RobotMode()")
+        return self._send_command("RobotMode()", probe=True)
 
     def GetPose(self) -> tuple[float, float, float, float]:
         """
@@ -236,7 +323,7 @@ class DobotDashboard:
         Immediate command: call ``Sync()`` on the move port first, or the pose
         may be taken mid-motion.
         """
-        reply = self._send_command("GetPose()")
+        reply = self._send_command("GetPose()", probe=True)
         match = re.search(r"\{([^}]*)\}", reply)
         values = match.group(1).split(",") if match else []
         if len(values) < 4:
@@ -373,7 +460,7 @@ class DobotDashboard:
 # Move (port 30003) — motion commands
 # ---------------------------------------------------------------------------
 
-class DobotMove:
+class DobotMove(_TextChannel):
     """
     Motion command interface for Dobot MG400 (port 30003).
     MG400 is 4-axis: commands use (x, y, z, r) or (j1, j2, j3, j4).
@@ -381,57 +468,38 @@ class DobotMove:
     """
 
     def __init__(self, ip: str, port: int = MOVE_PORT, timeout: float = DEFAULT_TIMEOUT):
-        self.ip = ip
-        self.port = port
-        self._lock = threading.Lock()
-        self._socket: Optional[socket.socket] = None
-        self._recv_buf = b""
-        try:
-            self._socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            self._socket.settimeout(timeout)
-            self._socket.connect((self.ip, self.port))
-            logger.info("Move connected to %s:%d", self.ip, self.port)
-        except socket.error:
-            self.close()
-            raise
+        self._pending = False
+        super().__init__(ip, port, timeout)
 
-    def __del__(self):
-        try:
-            self.close()
-        except Exception:
-            pass
+    def _reply_timeout(self, cmd: str) -> float:
+        # A completion Sync waits for physical travel, unlike an idle probe.
+        if cmd == "Sync()" and self._pending:
+            return max(self._timeout, 30.0)
+        return super()._reply_timeout(cmd)
 
-    def close(self):
+    def _discard(self, reason):
+        if self._pending:
+            self.uncertain = True
+        super()._discard(reason)
+
+    def _send_command(self, cmd: str, *, probe: bool = False) -> str:
         with self._lock:
-            if self._socket is not None:
-                try:
-                    self._socket.close()
-                finally:
-                    self._socket = None
-                    self._recv_buf = b""
-                    logger.debug("Move socket closed for %s:%d", self.ip, self.port)
+            # sync=False leaves a move outstanding across driver calls. Its
+            # completion barrier must stay on the original connection.
+            if self.uncertain:
+                raise DobotError("Motion outcome unknown; verify before reinitializing")
+            reply = super()._send_command(cmd, probe=probe and not self._pending)
+            self._pending = cmd != "Sync()"
+            return reply
 
-    def _send_command(self, cmd: str) -> str:
-        """Send a text command and return the full reply. Thread-safe."""
+    def acknowledge_idle(self):
+        """Called only after explicit initialization verifies enabled and idle."""
         with self._lock:
-            if self._socket is None:
-                raise DobotError("Move not connected")
-            logger.debug("Move command: %s", cmd)
-            self._socket.sendall(cmd.encode("utf-8"))
-            return self._read_reply()
+            self._pending = self.uncertain = False
 
-    def _read_reply(self) -> str:
-        """Read one ';' delimited reply; keep any trailing bytes for the next read."""
-        while b";" not in self._recv_buf:
-            chunk = self._socket.recv(1024)
-            if not chunk:
-                raise DobotError("Move connection closed unexpectedly")
-            self._recv_buf += chunk
-        frame, self._recv_buf = self._recv_buf.split(b";", 1)
-        reply = frame.decode("utf-8").strip()
-        logger.debug("Move reply from %s:%d: %s", self.ip, self.port, reply)
-        _check_reply(reply)
-        return reply
+    def preflight_sync(self) -> str:
+        """Probe an idle motion channel before issuing any move."""
+        return self._send_command("Sync()", probe=True)
 
     @staticmethod
     def _build_cmd(name: str, *args, dynParams: tuple = ()) -> str:
@@ -512,16 +580,26 @@ class DobotFeed:
     def __init__(self, ip: str, port: int = FEED_PORT, timeout: float = DEFAULT_TIMEOUT):
         self.ip = ip
         self.port = port
-        self._lock = threading.Lock()
-        self._socket: Optional[socket.socket] = None
+        self._lock = threading.RLock()
+        self._timeout = timeout
+        self._closed = False
+        self.reconnects = 0
+        self._socket = None
+        self._connect()
+
+    def _connect(self):
+        sock = socket.create_connection((self.ip, self.port), self._timeout)
         try:
-            self._socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            self._socket.settimeout(timeout)
-            self._socket.connect((self.ip, self.port))
-            logger.info("Feed connected to %s:%d", self.ip, self.port)
-        except socket.error:
-            self.close()
+            _enable_keepalive(sock)
+        except OSError:
+            sock.close()
             raise
+        self._socket = sock
+        logger.info("Feedback connected to %s:%d (reconnects=%d)", self.ip, self.port, self.reconnects)
+
+    @property
+    def connected(self):
+        return self._socket is not None
 
     def __del__(self):
         try:
@@ -531,6 +609,7 @@ class DobotFeed:
 
     def close(self):
         with self._lock:
+            self._closed = True
             if self._socket is not None:
                 try:
                     self._socket.close()
@@ -605,7 +684,25 @@ class DobotFeed:
                 return None
             return self._parse_packet(raw)
 
-    def read_latest(self) -> Optional[np.ndarray]:
+    def read_latest(self) -> np.ndarray:
+        """Discard incomplete streams. The next poll starts with a new frame."""
+        with self._lock:
+            if self._closed:
+                raise DobotError("Feedback explicitly closed")
+            if self._socket is None:
+                self.reconnects += 1
+                self._connect()
+            try:
+                frame = self._read_latest()
+                if frame is None:
+                    raise DobotError("Feedback stream ended")
+                return frame
+            except (DobotError, OSError):
+                sock, self._socket = self._socket, None
+                sock.close()
+                raise
+
+    def _read_latest(self) -> Optional[np.ndarray]:
         """Return the newest feedback packet, discarding any queued older ones.
 
         Blocks until one packet arrives, then drains the socket without
@@ -633,7 +730,7 @@ class DobotFeed:
                     except (BlockingIOError, socket.timeout, TimeoutError):
                         break
                     if not chunk:
-                        break
+                        return None
                     if len(chunk) < self.PACKET_SIZE:
                         self._socket.settimeout(previous)
                         rest = self._recv_exact(self.PACKET_SIZE - len(chunk))

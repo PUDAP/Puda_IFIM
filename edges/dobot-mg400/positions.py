@@ -116,14 +116,10 @@ def go_to_configured_position(
 ) -> str:
     """Approach a preconfigured XYZR pose safely.
 
-    Sequence: Sync, read the current Z with ``GetPose``, lift straight up to
-    ``z_safe`` with ``RelMovLUser`` (zero X/Y/R offset in user frame 0),
-    travel to the target XY/R on the Z-safe plane, then descend to the taught
-    pose changing only Z. Each move is followed by Sync.
-
-    Returns the reply string from the final Sync.
+    The driver holds the sequence lock and has already synchronized and
+    verified the controller. Move to z_safe while rotating, translate at that
+    height, then move vertically to the target. Never retry a post-move Sync.
     """
-    bot.move.Sync()
     _cx, _cy, cz, _cr = bot.dashboard.GetPose()
 
     bot.move.MovL(_cx, _cy, z_safe, r)

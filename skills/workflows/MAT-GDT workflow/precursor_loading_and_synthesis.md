@@ -23,12 +23,11 @@ The Dobot parameter is `z_safe`, not `safe_Z`. Use `z_safe=40` for wafer, CVD, a
 
 1. Confirm `pipette_status` is initialized, the tracked volume is known, and the Qubot path is clear.
 2. Move `mini-cvd-qubot` with `mini-cvd-qubot.go_to_configured_position(slot="Tiprack", well="A1", z_safe=-10, timeout=30)` and attach the tip by the approved operator procedure. A taught move establishes XYZ only. For an XY target the gantry travels at the higher of the current Z and `z_safe`, then moves Z to the taught height.
-3. Move to the source vial. The current vial rack has no `A1` well. Its taught wells are `A2`, `A3`, `A4`, `B2`, `B3`, and `B4`, and `A2` is the origin well. Move `mini-cvd-qubot` with `mini-cvd-qubot.go_to_configured_position(slot="Vialrack", well="A2", z_safe=-10, timeout=30)` unless the operator selects another well from that list.
+3. Move to the source vial. The taught vial rack wells are `A2`, `A3`, `A4`, `B2`, `B3`, and `B4`, and `A2` is the origin well. Move `mini-cvd-qubot` with `mini-cvd-qubot.go_to_configured_position(slot="Vialrack", well="A2", z_safe=-10, timeout=30)` unless the operator selects another well from that list.
 4. `pipette_aspirate_steps(steps=40)`. The rLine 5–200 µL pipette uses 0.5 µL per step, so 40 steps is 20 µL. The driver rejects fewer than 2 steps or a volume outside the tracked capacity.
-5. Move `mini-cvd-qubot` with `mini-cvd-qubot.go_to_configured_position(slot="CVD", well="A1", z_safe=-10, timeout=30)`, then `pipette_dispense_steps(steps=40)`. This dispense empties the tracked volume, sets outward speed to level 1, and the driver already runs a blowout to the liquid-handling home.
-6. `pipette_blow_out` is the separate blowout requested by this workflow. It runs after that automatic blowout and clears the tracked volume.
-7. Move `mini-cvd-qubot` with `mini-cvd-qubot.go_to_configured_position(slot="Tiprack", well="A1E", z_safe=-10, timeout=30)`, then `pipette_eject_tip`. Ejecting also clears the tracked volume.
-8. `pipette_initialize_zero` with the tip removed, then move `mini-cvd-qubot` with `mini-cvd-qubot.go_to_configured_position(slot="Home", well="A1", z_safe=-10, timeout=30)` and confirm the gantry is clear.
+5. Move `mini-cvd-qubot` with `mini-cvd-qubot.go_to_configured_position(slot="CVD", well="A1", z_safe=-10, timeout=30)`, then `pipette_dispense_steps(steps=40)`. This dispense empties the tracked volume, sets outward speed to level 1, and automatically performs a blowout to the liquid-handling home.
+6. Move `mini-cvd-qubot` with `mini-cvd-qubot.go_to_configured_position(slot="Tiprack", well="A1E", z_safe=-10, timeout=30)`, then `pipette_eject_tip`. Ejecting also clears the tracked volume.
+7. `pipette_initialize_zero` with the tip removed, then move `mini-cvd-qubot` with `mini-cvd-qubot.go_to_configured_position(slot="Home", well="A1", z_safe=-10, timeout=30)` and confirm the gantry is clear.
 
 ## Powder precursor
 

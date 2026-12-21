@@ -13,6 +13,9 @@ Copy `.env.example` to `.env`, verify the port and taught coordinates, then run
 travel settings, and pipette resolution. The local frame is X 0 to 175 mm,
 Y −190 to 0 mm, and Z −125 to 0 mm. Motion requires successful homing.
 Use the PUDA `home` command when automatic homing is disabled.
+The command references the axes with GRBL `$H` and ends at machine zero.
+It requires idle position readback with clear inputs before confirming homing.
+The taught Home/A1 position remains a separate destination.
 
 Set `QUBOT_HOME_ON_STARTUP=true` in the edge's `.env` to home all gantry axes
 on every start or restart. Keep the full travel area clear before starting the
@@ -59,7 +62,7 @@ layout. The rack definitions in `labware/` store XYZ offsets from each rack's
 first taught well. The layout records each origin in machine coordinates.
 The original slot names `Tiprack` and `Vialrack` map to logical deck slots
 `A1` and `A2`. `Tiprack/A1E`, `CVD/A1`, and `Home/A1` are fixed
-machine-coordinate waypoints. `Home/A1` is a taught pose.
+machine-coordinate waypoints. `Home/A1` remains a separate taught pose at (3, −3, −3) mm.
 
 Use `get_labware_position(slot, well)` to read a coordinate.
 `get_deck` reports the calibrated rack assignments and `list_labware` lists
@@ -82,8 +85,9 @@ gantry. The pipette has a separate controller.
 - `puda.mini-cvd-qubot.tlm.stream.status`: parsed GRBL status, including
   machine state and coordinates when available, sampled every two seconds.
 
-The position stream uses the same fresh controller read as `get_position`.
-It skips a sample if the gantry is disconnected or fails to return valid XYZ
+The two callbacks may share one Idle report within 100 ms if no intervening
+write occurred. Moving reports and direct commands always use independent reads.
+The position stream skips a sample if the gantry is disconnected or fails to return valid XYZ
 coordinates, rather than publishing a stale position.
 
 PUDA workflows should send `pipette_status`, `pipette_initialize_zero`,
@@ -102,11 +106,85 @@ Run `mini-cvd-qubot.bat` from the edge folder. The launcher looks for
 `uv` on PATH and then in `%USERPROFILE%\.local\bin`. It pauses on
 configuration or launch errors so the message stays visible.
 
-### Serial status timeouts
+### IFIM controller settings verified on 16 December 2026
 
-GRBL realtime status reads use up to four seconds per attempt and retry a
-timed-out read once, within an eight-second total budget (or the remaining
-caller deadline, if shorter). A persistent communication error invalidates
-homing and clears the cached coordinates. Motion commands are never retried
-automatically. If the controller remains silent, stop the workflow and
-diagnose the USB adapter/controller; reconnect and home only when safe.
+**Hard limits were disabled on the IFIM gantry.** Software travel checks
+remain active but cannot provide physical limit-switch protection.
+
+| GRBL setting | Live readback | Driver startup check |
+| --- | --- | --- |
+| Soft limits | `$20=1` (enabled) | Requires 1 |
+| Hard limits | `$21=0` (disabled) | Accepts either value and leaves it unchanged |
+| Homing | `$22=1` (enabled) | Requires 1 |
+
+The driver reads the controller settings at startup and before homing.
+Omitting `21` from [`FRAME.required_settings`](driver.py) removes the
+requirement that hard limits be enabled. It does not change the controller
+setting. A successful startup alone cannot confirm the current value of `$21`.
+
+The read-only `get_settings` check ran through `ifim-silaserver` at 10:41 MYT
+(02:41 UTC) on 16 December 2026. MAT-GDT run
+`dff8607f-594a-49bb-9037-3b623e964c4a` recorded the values above.
+The check issued no motion, homing or settings writes.
+
+### Gantry serial behavior
+
+The [December 21 deployment record](../../deployment/records/2026-12-21-qubot-dobot.md#qubot-gantry-and-rline-pipette)
+documents the Windows restart, homing, pipette initialization and tip-ejection run.
+
+Deploy `driver.py` and `grbl_transport.py` together. `MiniCvdGantry` uses
+`qubot-drivers==0.1.2` for command dispatch, line formatting, firmware
+queries, axis limits and disconnection. Its serial hooks preserve pending
+alarms, send `?` without a line ending and distinguish status frames from
+line acknowledgements. Failed or incomplete writes surface immediately.
+A reply timeout means the expected response did not arrive by the deadline.
+The driver cannot restore communication with a silent controller.
+
+The edge configures DTR and RTS low, nonblocking reads and a 100 ms write
+timeout before opening the port. Polls never reconfigure the open port.
+Startup alarms and restart banners are checked before the firmware query.
+A banner during startup can therefore block initialization. The edge never
+automatically resets, unlocks, homes in response to a fault, or replays a move.
+
+Each status query has a four-second budget or the remaining caller deadline,
+whichever is shorter. A missing reply cannot be safely associated with a
+second query. An uncertain exchange, alarm or restart invalidates homing,
+suppresses position telemetry and blocks further transactions. A request
+whose write budget expires before transmission does not poison the connection.
+
+In status telemetry, `fault_at` records when this edge first detected the
+fault (UTC). Repeated `recovery_required: true` samples with the same
+`fault_at` describe one retained fault. An open serial port alone does
+not establish readiness. Investigate the first fault before any supervised
+reconnection and re-homing. A feed hold remains available during recovery.
+
+An explicit `disconnect` closes a faulted gantry port even when the fault
+prevents another status read. A subsequent `connect` rechecks controller
+identity and settings. With the default `home=False`, homing remains required.
+On a responsive connection, the supervised `clear_and_reset` command waits
+for the reset banner and fresh stationary status with clear inputs before
+sending the unlock. A missing banner, new alarm or unexpected reply aborts it.
+
+The refactored driver logs the first transport fault without writing routine
+serial traffic to disk. An older process can continue tracing until restarted.
+
+### Existing lock on startup
+
+A single solicited stationary `<Alarm|MPos:...|FS:0,0...>` response with no
+asserted pins at startup remains visible as Alarm. Only status, firmware
+and settings reads, explicit recovery and protective realtime requests are
+available on that locked gantry. Position telemetry is withheld. No unlock
+or homing is triggered by status polling. A new alarm after normal operation,
+a numbered alarm, reset message, restart banner, unexpected transition or
+ambiguous reply still blocks transactions. Use the no-motion launcher when
+inspecting a locked controller.
+
+### rLine zeroing
+
+With the tip removed and the piston empty, initialization sends RZ once.
+After the first ready indication, the driver leaves a one-second quiet
+interval and requires two additional ready readings 250 ms apart, piston
+position zero and clear error flags within five seconds. It then commands
+the model's home position once and checks the final position and errors.
+A rejection, timeout or inconsistent read leaves initialization and volume
+tracking invalid. No piston move is automatically replayed.

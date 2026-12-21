@@ -7,7 +7,7 @@ The Dobot parameter is `z_safe`. Use `z_safe=40` for every Dobot move, including
 ## Global pre-checks and homing
 
 1. Read `mini-cvd-qubot.get_status`, `get_deck`, and `pipette_status`; `mini-cvd-loader.get_status`; `mini-cvd-dispenser.get_status`; `mini-cvd-reactor.health`, `get_zone_status(zone="zoneA")`, and `get_channel_status(channel="mfc2")`; `dobot-mg400.get_robot_mode` and `read_feedback`; and `stage_info`, `camera_info`, `spectrometer_info`, `led_status`, `shutter_status(channel=1)`, `shutter_status(channel=2)`, and `lac_status`.
-2. Confirm `Wafer/A1`, `Tiprack`, the vial rack, `CVD/A1`, and `PL/A1`, and confirm shared-fixture clearance. The vial rack has no `A1` well. Its origin well is `A2`.
+2. Confirm `Wafer/A1`, `Tiprack`, the vial rack, `CVD/A1`, and `PL/A1`, and confirm shared-fixture clearance. The vial rack origin well is `A2`.
 3. Loader: `home(axis="LEFT")` and `home(axis="RIGHT")`. `home(axis="POWDER")` returns skipped and does not record Y.
 4. Qubot: read machine-state `homed` and call `home(timeout)` only when it is false. Confirm the tip is already off, then `pipette_initialize_zero`. `pipette_eject_tip` cannot precede the first zero because it requires an initialized pipette.
 5. PL stage: `stage_xy_home` when this session is not already homed.
@@ -23,7 +23,7 @@ The Dobot parameter is `z_safe`. Use `z_safe=40` for every Dobot move, including
 
 1. Move `mini-cvd-qubot` with `mini-cvd-qubot.go_to_configured_position(slot="Tiprack", well="A1", z_safe=-10)` and attach the tip by the approved procedure.
 2. Move `mini-cvd-qubot` with `mini-cvd-qubot.go_to_configured_position(slot="Vialrack", well="A2", z_safe=-10)`, then `pipette_aspirate_steps(steps=40)`.
-3. Move `mini-cvd-qubot` with `mini-cvd-qubot.go_to_configured_position(slot="CVD", well="A1", z_safe=-10)`, then `pipette_dispense_steps(steps=40)`. That full dispense already blowouts. Then call the requested `pipette_blow_out`, which clears the tracked volume.
+3. Move `mini-cvd-qubot` with `mini-cvd-qubot.go_to_configured_position(slot="CVD", well="A1", z_safe=-10)`, then `pipette_dispense_steps(steps=40)`. The full dispense includes an automatic blowout.
 4. Move `mini-cvd-qubot` with `mini-cvd-qubot.go_to_configured_position(slot="Tiprack", well="A1E", z_safe=-10)`, `pipette_eject_tip`, then `pipette_initialize_zero` with the tip removed.
 5. Move `mini-cvd-qubot` with `mini-cvd-qubot.go_to_configured_position(slot="Home", well="A1", z_safe=-10)` and confirm the gantry is clear.
 6. Move `mini-cvd-loader` with `mini-cvd-loader.go_to_configured_position(slot="CVD", axis="Z")`, then `mini-cvd-loader.go_to_configured_position(slot="Powder", axis="X")`.

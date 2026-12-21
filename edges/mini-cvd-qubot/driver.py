@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 import re
 import threading
 import time
@@ -13,13 +12,14 @@ from typing import Any
 
 from puda import command, machine_state, safety, tlm_stream
 
+from grbl_transport import MiniCvdGantry, parse_status
 from labware import DEFAULT_LAYOUT_PATH, LABWARE_DIR, get_position, load_taught_positions
 from qubot.end_effector import RLineModel
 from qubot.end_effector.satorius import SatoriusController
-from qubot.gantry import Frame, GrblHALController
+from qubot.gantry import Frame
 from qubot.geometry import Position
 from qubot.labware import Deck, get_available_labware
-from serial import SerialException, SerialTimeoutException
+from serial import SerialException
 from serial.tools import list_ports
 
 
@@ -27,43 +27,19 @@ FRAME = Frame(
     axes=("X", "Y", "Z"),
     hardware_limits={"X": (0.0, 175.0), "Y": (-190.0, 0.0), "Z": (-125.0, 0.0)},
     expected_identity="[VER:1.1h.20190830:CUSTOM]",
+    # Hard limits ($21) are configured on the controller and left unchanged.
     required_settings={
-        13: 0.0, 20: 1.0, 21: 1.0, 22: 1.0, 23: 1.0,
+        13: 0.0, 20: 1.0, 22: 1.0, 23: 1.0,
         130: 175.0, 131: 190.0, 132: 125.0,
     },
 )
 SOFT_LIMITS = None
 DEFAULT_Z_CLEARANCE = -10.0
-STATUS_ATTEMPT_TIMEOUT = 4.0
-STATUS_READ_BUDGET = 8.0
-logger = logging.getLogger(__name__)
+STATUS_READ_BUDGET = 4.0
+STREAM_PAIR_WINDOW = 0.1
 
 # Pipette
 PIPETTE_MODEL = RLineModel.UL_5_200
-Z_ORIGIN = Position(x=0, y=0, z=0)
-TIP_LENGTH = 59  # Pipette tip length in mm
-
-
-class MiniCvdGantry(GrblHALController):
-    """Use raw bytes for GRBL realtime commands on the Mini CVD controller."""
-
-    def _build_command(self, command: str, value: str | None = None) -> str:
-        if command == "?":
-            return command
-        return super()._build_command(command, value)
-
-    def _is_complete_unterminated_response(self, response: bytes) -> bool:
-        return response.lstrip().startswith(b"<") and b">" in response
-
-    def _is_expected_response(self, response: str) -> bool:
-        return response.startswith("<") and response.endswith(">")
-
-    def send_realtime(self, command: bytes) -> None:
-        port = self._serial
-        if port is None or not port.is_open:
-            raise RuntimeError("GRBL serial port is not open")
-        port.write(command)
-        port.flush()
 
 
 class MiniCvdQubotDriver:
@@ -113,6 +89,7 @@ class MiniCvdQubotDriver:
         self._homed = False
         self._absolute = True
         self._last_status: dict = {}
+        self._stream_pair: tuple[str, float, int, dict] | None = None
         self._lock = threading.RLock()
         self._override_lock = threading.Lock()
 
@@ -130,6 +107,7 @@ class MiniCvdQubotDriver:
         self._homed = False
         self._absolute = True
         self._last_status = {}
+        self._stream_pair = None
         self._gantry.connect()
         try:
             FRAME.apply_axis_limits(self._gantry, SOFT_LIMITS)
@@ -150,6 +128,8 @@ class MiniCvdQubotDriver:
         with self._lock:
             if not self._gantry.is_connected:
                 self._connect_gantry()
+            elif self._gantry.recovery_reason:
+                raise SerialException(f"GRBL recovery required: {self._gantry.recovery_reason}")
             if home:
                 self.home()
         return True
@@ -159,14 +139,25 @@ class MiniCvdQubotDriver:
         """Close the gantry connection while keeping the pipette connected."""
         with self._lock:
             if self._gantry.is_connected:
-                self._wait_idle(15.0, allow_alarm=True)
+                if not self._gantry.recovery_reason:
+                    try:
+                        self._wait_idle(15.0, allow_alarm=True)
+                    except (SerialException, TimeoutError):
+                        # A latched fault blocks status reads until the port is reopened.
+                        if not self._gantry.recovery_reason:
+                            raise
                 self._gantry.disconnect()
             self._homed = False
             self._last_status = {}
+            self._stream_pair = None
         return True
 
     def _verify_gantry_configuration(self) -> None:
-        identity = self._gantry.get_info()
+        try:
+            identity = self._gantry.get_info()
+        except (SerialException, TimeoutError) as exc:
+            self._mark_status_unknown(exc)
+            raise
         if FRAME.expected_identity not in identity:
             raise RuntimeError(f"Unexpected Mini CVD gantry firmware: {identity!r}")
         settings = self.get_settings()
@@ -218,37 +209,25 @@ class MiniCvdQubotDriver:
 
     def _mark_status_unknown(self, exc: Exception) -> None:
         self._homed = False
-        self._last_status = {"state": "Unknown", "error": str(exc)}
+        self._stream_pair = None
+        self._last_status = {"state": "Unknown", "error": self._gantry.recovery_reason or str(exc)}
+        if self._gantry.fault_at:
+            self._last_status.update(fault_at=self._gantry.fault_at, recovery_required=True)
 
     def _read_status(self, timeout: float = STATUS_READ_BUDGET) -> dict:
-        """Retry only the read-only GRBL realtime status query within its budget."""
-        deadline = time.monotonic() + timeout
+        """A delayed reply has no request ID. Never retry an uncertain poll."""
         try:
-            for attempt in range(2):
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise TimeoutError("GRBL status query deadline expired")
-                try:
-                    response = self._gantry.execute(
-                        "?", timeout=min(remaining, STATUS_ATTEMPT_TIMEOUT)
-                    )
-                except (SerialTimeoutException, TimeoutError):
-                    if attempt == 1 or time.monotonic() >= deadline:
-                        raise
-                    logger.warning("GRBL status query timed out; retrying read-only query once")
-                    continue
-                match = re.search(r"<[^<>]+>", response)
-                if match is None:
-                    raise RuntimeError(f"Invalid GRBL status: {response!r}")
-                status = parse_status(match.group())
-                self._last_status = status
-                if status["state"] == "Alarm":
-                    self._homed = False
-                return status
+            response = self._gantry.execute("?", timeout=min(timeout, STATUS_READ_BUDGET))
+            if not re.fullmatch(r"<[^<>]+>", response):
+                raise RuntimeError(f"Invalid GRBL status: {response!r}")
+            status = parse_status(response)
+            self._last_status = status
+            if status["state"] == "Alarm":
+                self._homed = False
+            return status
         except (SerialException, TimeoutError, RuntimeError, ValueError) as exc:
             self._mark_status_unknown(exc)
             raise
-        raise AssertionError("Unreachable status retry state")
 
     def _axis_words(self, coordinates, *, relative: bool, position: Position | None = None) -> list[str]:
         if relative and position is None:
@@ -269,6 +248,8 @@ class MiniCvdQubotDriver:
 
     @staticmethod
     def _position_from_status(status: dict) -> Position:
+        if status.get("state") == "Alarm":
+            raise RuntimeError("GRBL locked; machine position is unverified")
         position = status.get("MPos")
         if not isinstance(position, list) or len(position) != 3 or not all(map(isfinite, position)):
             raise RuntimeError("GRBL did not report a valid machine position")
@@ -329,7 +310,7 @@ class MiniCvdQubotDriver:
         return {
             "connected": self._gantry.is_connected,
             "homed": self._homed,
-            "status": self._last_status,
+            "status": self._last_status if self._gantry.is_connected else {"state": "Disconnected"},
             "pipette_connected": bool(self._pipette and self._pipette.is_connected),
             "pipette_initialized": self._pipette_initialized,
         }
@@ -352,23 +333,44 @@ class MiniCvdQubotDriver:
                 self._last_status = {"state": "Unknown", "error": str(exc)}
                 return self._last_status
 
+    def _stream_status(self, stream: str) -> dict:
+        """Share one sample between adjacent callbacks, never with commands."""
+        with self._lock:
+            pair, self._stream_pair = self._stream_pair, None
+            if not self._gantry.is_connected:
+                return {"state": "Disconnected"}
+            if self._gantry.recovery_reason:
+                self._mark_status_unknown(SerialException(self._gantry.recovery_reason))
+                return self._last_status.copy()
+            if pair:
+                other, sampled, sequence, status = pair
+                if (stream != other and sequence == self._gantry.write_sequence
+                        and time.monotonic() - sampled <= STREAM_PAIR_WINDOW):
+                    return status
+            try:
+                status = self.get_status()
+            except (SerialException, TimeoutError):
+                return self._last_status.copy()
+            if status.get("state") in {"Idle", "Alarm"}:
+                self._stream_pair = (stream, time.monotonic(), self._gantry.write_sequence, status)
+            return status
+
     @tlm_stream(interval=2.0, name="status")
-    def status_stream(self) -> dict | None:
-        try:
-            return self.get_status()
-        except (SerialException, TimeoutError):
-            return self._last_status.copy()
+    def status_stream(self) -> dict:
+        return self._stream_status("status")
 
     @command
     def home(self, timeout: float = 60.0) -> dict:
-        """Home all axes and wait for GRBL to become idle."""
+        """Home all axes and verify idle at machine zero with clear inputs."""
         with self._lock:
             self._homed = False
             self._verify_gantry_configuration()
             self._checked("$H", timeout)
-            status = self._wait_idle(timeout)
             if self._rapid_half_speed:
                 self.rapid_override_half()
+            status = self._wait_idle(timeout)
+            if status.get("Pn") or status.get("MPos") != [0.0, 0.0, 0.0]:
+                raise RuntimeError(f"Expected clear inputs and machine zero, got {status!r}")
             self._homed = True
             return status
 
@@ -458,6 +460,7 @@ class MiniCvdQubotDriver:
         return True
 
     @command
+    @safety(summary="Unlocks the GRBL controller without establishing a home reference.", hazards=["unverified position"], requires="Gantry stationary, alarm cause checked and travel area clear.", forbidden_when="Active limit, unresolved critical alarm or unsafe workspace.", confirm=True)
     def clear_alarm(self) -> str:
         with self._lock:
             self._homed = False
@@ -481,9 +484,21 @@ class MiniCvdQubotDriver:
     @safety(summary="Resets GRBL and clears its alarm.", hazards=["loss of position"], confirm=True)
     def clear_and_reset(self) -> str:
         with self._lock:
-            self.soft_reset()
-            time.sleep(1.0)
-            return self.clear_alarm()
+            self._homed = False
+            self._absolute = True
+            self._stream_pair = None
+            try:
+                self._gantry.reset_and_wait_for_banner()
+            except (SerialException, TimeoutError) as exc:
+                self._mark_status_unknown(exc)
+                raise
+            status = self._read_status()
+            if (status["state"] not in {"Idle", "Alarm"} or status.get("Pn")
+                    or status.get("FS") != [0, 0]):
+                raise RuntimeError(f"Cannot unlock after reset; expected stationary gantry with clear inputs: {status!r}")
+            response = self.clear_alarm()
+            self._last_status = {}
+            return response
 
     @command
     def toggle_check_mode(self) -> str:
@@ -625,8 +640,8 @@ class MiniCvdQubotDriver:
     def position_stream(self) -> dict | None:
         """Publish live X, Y and Z machine coordinates in millimetres."""
         try:
-            return self.get_position()
-        except Exception:
+            return self._position_from_status(self._stream_status("position")).to_dict()
+        except (RuntimeError, ValueError, TypeError):
             # Do not publish cached or fabricated coordinates when GRBL is unavailable.
             return None
 
@@ -869,13 +884,39 @@ class MiniCvdQubotDriver:
         if abs(actual - expected) > tolerance:
             raise RuntimeError(f"rLine piston reported step {actual}, expected {expected}")
 
+    def _confirm_pipette_zero(self, pipette: SatoriusController) -> None:
+        """Reject transient ready reports after RZ without replaying piston moves."""
+        # This drive twice rejected RP30 immediately after its first DS=0.
+        # Allow a quiet interval, then require consecutive ready samples and
+        # independent position/error readback before moving away from zero.
+        deadline = time.monotonic() + 5.0
+        time.sleep(1.0)
+        ready = 0
+        while time.monotonic() < deadline:
+            status = int(self._pipette_read("DS"))
+            if status not in (0, 1, 2, 4, 6):
+                raise RuntimeError(f"rLine zero failed: status {status}, flags {self._pipette_read('DE')}")
+            ready = ready + 1 if status == 0 else 0
+            if ready >= 2:
+                self._verify_pipette_position(pipette, 0)
+                errors = int(self._pipette_read("DE"))
+                if errors:
+                    raise RuntimeError(f"rLine zero failed with error flags {errors}")
+                if time.monotonic() >= deadline:
+                    break
+                return
+            time.sleep(0.25)
+        raise TimeoutError("rLine zero did not settle before piston positioning")
+
     @command
     def pipette_initialize_zero(self) -> bool:
+        """With the tip removed, verify piston zero and return to liquid-handling home."""
         with self._pipette_operation():
             self._pipette_initialized = False
             self._pipette_volume_known = False
             pipette = self._require_pipette()
             self._pipette_drive("RZ")
+            self._confirm_pipette_zero(pipette)
             self._pipette_drive("RP", pipette.spec.home_position)
             self._verify_pipette_position(pipette, pipette.spec.home_position)
             errors = int(self._pipette_read("DE"))
@@ -1022,58 +1063,6 @@ class MiniCvdQubotDriver:
                 if self._gantry.is_connected:
                     self._gantry.disconnect()
         return True
-
-
-def parse_status(report: str) -> dict[str, Any]:
-    """Parse a GRBL status report string into a dict.
-
-    Example::
-
-        >>> parse_status("<Idle|MPos:0.000,0.000,0.000|FS:0,0>")
-        {'raw': '<Idle|MPos:0.000,0.000,0.000|FS:0,0>',
-         'state_full': 'Idle',
-         'state': 'Idle',
-         'MPos': [0.0, 0.0, 0.0],
-         'FS': [0.0, 0.0]}
-
-    The first ``|``-separated field after ``<`` is the controller state
-    (``Idle``, ``Run``, ``Hold``, ``Jog``, ``Alarm``, ``Door``, ``Check``,
-    ``Home``, ``Sleep``). Any sub-code such as ``Hold:0`` is preserved in
-    ``state_full`` while ``state`` keeps only the part before the colon.
-
-    Subsequent fields are ``Key:val,val,...`` pairs. Numeric CSV values are
-    parsed to a list of floats when possible (e.g. ``MPos:1.0,2.0,3.0`` ->
-    ``[1.0, 2.0, 3.0]``); otherwise the raw string is kept.
-
-    If ``report`` does not match the ``<...>`` shape the function returns
-    ``{"state": "Unknown", "raw": report}`` rather than raising.
-    """
-    result: dict[str, Any] = {"raw": report}
-    text = report.strip()
-    if not (text.startswith("<") and text.endswith(">")):
-        result["state"] = "Unknown"
-        return result
-
-    inner = text[1:-1]
-    fields = inner.split("|")
-    if not fields or not fields[0]:
-        result["state"] = "Unknown"
-        return result
-
-    state_full = fields[0]
-    result["state_full"] = state_full
-    result["state"] = state_full.split(":", 1)[0]
-
-    for field in fields[1:]:
-        if ":" not in field:
-            continue
-        key, _, value = field.partition(":")
-        parts = value.split(",")
-        try:
-            result[key] = [float(v) for v in parts]
-        except ValueError:
-            result[key] = value
-    return result
 
 
 def parse_gcode_params(response: str) -> dict[str, Any]:

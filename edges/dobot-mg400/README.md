@@ -23,3 +23,7 @@ error stays visible. The edge host needs TCP access to all three robot ports.
 The [December 3 record](../../deployment/records/2026-12-03-edge-deployment.md)
 includes the PC 102 connectivity results and the
 [December 10 startup verification](../../deployment/records/2026-12-03-edge-deployment.md#december-10-source-updates).
+
+The [December 21 deployment record](../../deployment/records/2026-12-21-qubot-dobot.md#dobot-mg400)
+documents the verified controller DO1 vacuum transfer and the rollout status of
+the separate tool-output commands.

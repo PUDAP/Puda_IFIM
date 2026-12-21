@@ -4,7 +4,8 @@ import pytest
 from puda.tlm_stream import iter_tlm_stream_methods
 
 import driver as edge
-from driver import MiniCvdQubotDriver, MiniCvdGantry
+from driver import MiniCvdQubotDriver
+from grbl_transport import MiniCvdGantry, WRITE_TIMEOUT
 from main import Config
 from qubot.end_effector import RLineModel
 from qubot.end_effector.rline import RLINE_SPECS
@@ -12,20 +13,21 @@ from qubot.end_effector.rline import RLINE_SPECS
 
 @pytest.fixture
 def controllers(monkeypatch):
-    gantry = Mock(is_connected=True)
+    gantry = Mock(is_connected=True, recovery_reason="", fault_at=None, write_sequence=0)
     gantry.get_info.return_value = edge.FRAME.expected_identity
     settings = "\n".join(f"${key}={value}" for key, value in edge.FRAME.required_settings.items())
-    gantry.execute.side_effect = lambda line, **_: {
-        "$$": f"{settings}\nok",
-        "?": "<Idle|MPos:0.000,0.000,0.000|FS:0,0>",
-    }.get(line, "ok")
+
+    def execute_gantry(line, **_):
+        return {"$$": f"{settings}\nok", "?": "<Idle|MPos:0,0,0|FS:0,0>"}.get(line, "ok")
+
+    gantry.execute.side_effect = execute_gantry
     pipette = Mock(is_connected=True)
     pipette.spec = RLINE_SPECS[RLineModel.UL_5_200]
     pipette.get_position.return_value = 4
 
     def execute_pipette(line, *, value=None):
         if line == "RZ":
-            pipette.get_position.return_value = -1
+            pipette.get_position.return_value = 0
         elif line == "RP" or (line == "RB" and value is not None):
             pipette.get_position.return_value = int(value)
         elif line in {"RI", "RO"}:
@@ -145,7 +147,8 @@ def test_motion_requires_home_and_enforces_measured_frame(controllers):
 
 def test_realtime_jog_cancel_uses_exact_binary_byte():
     gantry = MiniCvdGantry()
-    gantry._serial = Mock(is_open=True)
+    gantry._serial = Mock(is_open=True, write_timeout=WRITE_TIMEOUT)
+    gantry._serial.write.return_value = 1
     gantry.send_realtime(b"\x85")
     gantry._serial.write.assert_called_once_with(b"\x85")
     assert gantry._build_command("?") == "?"
@@ -312,7 +315,7 @@ def test_position_stream_advertises_and_reads_fresh_machine_coordinates(controll
     gantry.execute.side_effect = None
     gantry.execute.return_value = "<Run|MPos:12.5,-34,-56.75|FS:100,0>"
     assert driver.position_stream() == {"x": 12.5, "y": -34.0, "z": -56.75}
-    gantry.execute.assert_called_with("?", timeout=edge.STATUS_ATTEMPT_TIMEOUT)
+    gantry.execute.assert_called_with("?", timeout=edge.STATUS_READ_BUDGET)
     gantry.execute.return_value = "<Idle|MPos:13,-35,-57|FS:0,0>"
     assert driver.position_stream() == {"x": 13.0, "y": -35.0, "z": -57.0}
     assert driver.status_stream()["MPos"] == [13.0, -35.0, -57.0]
@@ -397,22 +400,6 @@ def test_full_dispense_stops_before_blowout_if_outward_move_is_short(controllers
     assert not driver.snapshot()["pipette_initialized"]
 
 
-def test_status_recovers_from_one_serial_timeout(controllers):
-    from serial import SerialTimeoutException
-
-    gantry, _ = controllers
-    driver = MiniCvdQubotDriver("COM4")
-    driver.home()
-    gantry.execute.reset_mock()
-    gantry.execute.side_effect = [
-        SerialTimeoutException("transient USB timeout"),
-        "<Idle|MPos:0,0,0>",
-    ]
-    assert driver.get_status()["state"] == "Idle"
-    assert driver.snapshot()["homed"]
-    assert [call.args[0] for call in gantry.execute.call_args_list] == ["?", "?"]
-
-
 def test_persistent_serial_timeout_invalidates_homing_and_stale_position(controllers):
     from serial import SerialTimeoutException
 
@@ -425,7 +412,7 @@ def test_persistent_serial_timeout_invalidates_homing_and_stale_position(control
         driver.get_status()
     assert driver.snapshot()["status"] == {"state": "Unknown", "error": "controller silent"}
     assert not driver.snapshot()["homed"]
-    assert [call.args[0] for call in gantry.execute.call_args_list] == ["?", "?"]
+    assert [call.args[0] for call in gantry.execute.call_args_list] == ["?"]
     assert driver.position_stream() is None
 
 
@@ -442,3 +429,113 @@ def test_motion_ack_timeout_is_not_retried(controllers):
     gantry.execute.assert_called_once_with("G0 X10", timeout=15.0)
     assert not driver.snapshot()["homed"]
     assert driver.snapshot()["status"]["state"] == "Unknown"
+
+
+@pytest.mark.parametrize("change", ["expired", "write", "disconnected", "moving"])
+def test_stream_pair_never_reuses_invalid_sample(controllers, monkeypatch, change):
+    gantry, _ = controllers
+    driver = MiniCvdQubotDriver("COM4")
+    gantry.execute.side_effect = None
+    gantry.execute.return_value = "<Run|MPos:1,2,3>" if change == "moving" else "<Idle|MPos:1,2,3>"
+    assert driver.status_stream()["MPos"] == [1, 2, 3]
+    if change == "expired":
+        now = edge.time.monotonic()
+        monkeypatch.setattr(edge.time, "monotonic", lambda: now + 1)
+    elif change == "write":
+        gantry.write_sequence += 1
+    elif change == "disconnected":
+        gantry.is_connected = False
+        assert driver.position_stream() is None
+        return
+    gantry.execute.return_value = "<Idle|MPos:4,5,6>"
+    assert driver.position_stream() == {"x": 4, "y": 5, "z": 6}
+
+
+def test_locked_status_is_visible_but_does_not_publish_position(controllers):
+    gantry, _ = controllers
+    driver = MiniCvdQubotDriver("COM4")
+    gantry.execute.side_effect = None
+    gantry.execute.return_value = "<Alarm|MPos:0,0,0|FS:0,0>"
+    driver._homed = True
+    assert driver.status_stream()["state"] == "Alarm"
+    assert driver.position_stream() is None
+    assert not driver.snapshot()["homed"]
+    assert driver.status_stream()["state"] == "Alarm"
+    assert [call.args[0] for call in gantry.execute.call_args_list] == ["$$", "?", "?"]
+
+
+@pytest.mark.parametrize("case", ["transient", "busy", "flags", "position", "rejected", "timeout", "bad_status"])
+def test_zero_requires_stable_ready_and_verification(controllers, monkeypatch, case):
+    from qubot.end_effector.satorius import SatoriusDeviceError
+
+    _, pipette = controllers
+    driver = MiniCvdQubotDriver("COM4", pipette_port="COM8")
+    clock = Mock()
+    clock.now = 0.0
+    clock.monotonic.side_effect = lambda: clock.now
+    clock.sleep.side_effect = lambda seconds: setattr(clock, "now", clock.now + seconds)
+    monkeypatch.setattr(edge, "time", clock)
+    original = pipette.execute.side_effect
+    samples = iter([0, 6, 0, 0])
+    moves = []
+
+    def simulate(command, *, value=None):
+        if command in ("RZ", "RP"):
+            moves.append((command, clock.now))
+        if command == "DS" and clock.now > 0:
+            if case == "busy":
+                return "1ds6"
+            if case == "bad_status":
+                return "1ds8"
+            if case == "transient":
+                return f"1ds{next(samples, 0)}"
+        if command == "DE" and case == "flags":
+            return "1de4"
+        if command == "RP":
+            if case == "rejected":
+                raise SatoriusDeviceError("Sartorius rejected RP: er4")
+            if case == "timeout":
+                raise TimeoutError("lost acknowledgement")
+        return original(command, value=value)
+
+    pipette.execute.side_effect = simulate
+    if case == "position":
+        pipette.get_position.side_effect = lambda: 7
+    if case == "transient":
+        assert driver.pipette_initialize_zero()
+        assert moves == [("RZ", 0), ("RP", 1.75)]
+        assert driver.snapshot()["pipette_initialized"]
+        return
+    with pytest.raises((RuntimeError, TimeoutError, SatoriusDeviceError)):
+        driver.pipette_initialize_zero()
+    expected = ["RZ", "RP"] if case in ("rejected", "timeout") else ["RZ"]
+    assert [name for name, _ in moves] == expected
+    assert not driver.snapshot()["pipette_initialized"]
+    assert not driver._pipette_volume_known
+
+
+def test_home_stops_at_machine_zero_without_changing_taught_home(controllers):
+    gantry, _ = controllers
+    driver = MiniCvdQubotDriver("COM4")
+    gantry.execute.reset_mock()
+    assert driver.home()["MPos"] == [0, 0, 0]
+    assert [call.args[0] for call in gantry.execute.call_args_list] == ["$$", "$H", "?"]
+    assert driver.snapshot()["homed"]
+    assert driver.get_labware_position("Home", "A1") == {"x": 3, "y": -3, "z": -3}
+
+
+@pytest.mark.parametrize("bad_status", ["<Idle|MPos:9,0,0>", "<Idle|MPos:0,0,0|Pn:X>", "<Alarm|MPos:0,0,0>"])
+def test_home_requires_verified_zero(controllers, bad_status):
+    gantry, _ = controllers
+    driver = MiniCvdQubotDriver("COM4")
+    original = gantry.execute.side_effect
+    gantry.execute.reset_mock()
+
+    def fault(line, **kwargs):
+        return bad_status if line == "?" else original(line, **kwargs)
+
+    gantry.execute.side_effect = fault
+    with pytest.raises(RuntimeError):
+        driver.home()
+    assert not driver.snapshot()["homed"]
+    assert [call.args[0] for call in gantry.execute.call_args_list] == ["$$", "$H", "?"]

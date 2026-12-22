@@ -147,8 +147,12 @@ A banner during startup can therefore block initialization. The edge never
 automatically resets, unlocks, homes in response to a fault, or replays a move.
 
 Each status query has a four-second budget or the remaining caller deadline,
-whichever is shorter. A missing reply cannot be safely associated with a
-second query. An uncertain exchange, alarm or restart invalidates homing,
+whichever is shorter. After a stationary Idle report with clear inputs, a
+background status write timeout gets one read-only recovery attempt within
+that budget. The edge sends `$G` and requires its parser-state report and
+`ok` before sending a fresh `?`. Recovery requires Idle at the same machine
+coordinates, zero feed and spindle speed, and clear inputs. A missing reply
+after a successful write still requires recovery. An unresolved exchange, alarm or restart invalidates homing,
 suppresses position telemetry and blocks further transactions. A request
 whose write budget expires before transmission does not poison the connection.
 

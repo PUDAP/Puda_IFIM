@@ -40,11 +40,13 @@ The Dobot parameter is `z_safe`, not `safe_Z`. Use `z_safe=40` for wafer, CVD, a
 ## Reactor
 
 1. Read `health`, `get_zone_status(zone="zoneA")`, and `get_channel_status(channel="mfc2")`. Confirm closure and purge state. `mfc2` is Ar with a full scale of 200 sccm. The requested 20 sccm is 10% of full scale, inside the allowed range from 2% through full scale. A positive flow below 2% of full scale is rejected.
-2. `open_valve(channel="mfc2")`, then `set_flow_rate(channel="mfc2", target_flow_rate=20)`. Confirm the flow with `get_gas_flow_rates`.
-3. Run the demo profile with `set_zone_temperature(zone="zoneA", steps=[{"targetTemperature": 25, "rampTime": 1}, {"targetTemperature": 50, "rampTime": 1}, {"targetTemperature": 50, "rampTime": 1}])`. Each step needs `targetTemperature` and `rampTime` in minutes. This call writes the program and starts heating. Monitor `get_heating_status(zone="zoneA")` and `get_zone_temperatures`. The `temperature` and `gas_flow` streams can omit a zone or channel that failed, so use the commands for the cooldown decision.
-4. After the profile finishes, `stop_heating(zone="zoneA")`. Continue when `get_zone_status(zone="zoneA")` reports `actualTemperature` at or below 30 °C.
-5. `set_flow_rate(channel="mfc2", target_flow_rate=0)`, then `close_valve(channel="mfc2")`. Confirm both with `get_channel_status(channel="mfc2")`.
-6. Move `mini-cvd-loader` with `mini-cvd-loader.go_to_configured_position(slot="Home", axis="Z")` and confirm clearance for pickup.
+2. Call `mini-cvd-reactor.start_experiment_recording()` before opening the valve.
+3. `open_valve(channel="mfc2")`, then `set_flow_rate(channel="mfc2", target_flow_rate=20)`. Confirm the flow with `get_gas_flow_rates`.
+4. Run the demo profile with `set_zone_temperature(zone="zoneA", steps=[{"targetTemperature": 25, "rampTime": 1}, {"targetTemperature": 50, "rampTime": 1}, {"targetTemperature": 50, "rampTime": 1}])`. Each step needs `targetTemperature` and `rampTime` in minutes. This call writes the program and starts heating. Monitor `get_heating_status(zone="zoneA")` and `get_zone_temperatures`. The `temperature` and `gas_flow` streams can omit a zone or channel that failed, so use the commands for the cooldown decision.
+5. After the profile finishes, `stop_heating(zone="zoneA")`. Continue when `get_zone_status(zone="zoneA")` reports `actualTemperature` at or below 30 °C.
+6. `set_flow_rate(channel="mfc2", target_flow_rate=0)`, then `close_valve(channel="mfc2")`. Confirm both with `get_channel_status(channel="mfc2")`.
+7. Move `mini-cvd-loader` with `mini-cvd-loader.go_to_configured_position(slot="Home", axis="Z")` and confirm clearance for pickup.
+8. Call `mini-cvd-reactor.export_experiment_results()` and report both `plot_file` and `csv_file` paths.
 
 ## Safety & Exception Handling
 

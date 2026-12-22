@@ -5,6 +5,8 @@ transport and completed a tip-handling sequence. The Dobot transferred an
 object from CVD/A1 to Wafer/A1 using controller **DO1**. Both edges answered
 PUDA discovery as idle at 11:10 SGT. Times below are Singapore time (UTC+8).
 
+In the afternoon, the Dobot reconnected at `192.109.209.110` and the Qubot recovered from another COM4 timeout after an explicit reconnect. The synthesis and transfer runs finished with the sample at PL/A1 and the Dobot at Home/A1. [December 21 deployment and handoff](2026-12-21-edge-deployment.md)
+
 ## Qubot gantry and rLine pipette
 
 The replacement process started at 10:43:56 and registered with PUDA at
@@ -46,7 +48,8 @@ controller errors. The subsequent home command used User 0, Tool 0 and a
 `go_to_configured_position` and `set_digital_output(index=1, immediate=True)`
 with the appropriate level at each pose. The source also includes new
 `pick_up` and `place` commands for **tool-connector output 1**. Those commands
-were added after the restart and were absent from the live command catalog.
+were absent from the 10:54 command catalog. The edge advertised both commands
+after restarting at 15:13.
 They address a separate terminal. The transfer verifies the controller DO1 path
 only.
 

@@ -21,6 +21,7 @@ def controllers(monkeypatch):
         return {"$$": f"{settings}\nok", "?": "<Idle|MPos:0,0,0|FS:0,0>"}.get(line, "ok")
 
     gantry.execute.side_effect = execute_gantry
+    gantry.poll_idle_status.side_effect = lambda position, timeout: gantry.execute("?", timeout=timeout)
     pipette = Mock(is_connected=True)
     pipette.spec = RLINE_SPECS[RLineModel.UL_5_200]
     pipette.get_position.return_value = 4

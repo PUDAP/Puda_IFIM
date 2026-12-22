@@ -214,10 +214,17 @@ class MiniCvdQubotDriver:
         if self._gantry.fault_at:
             self._last_status.update(fault_at=self._gantry.fault_at, recovery_required=True)
 
-    def _read_status(self, timeout: float = STATUS_READ_BUDGET) -> dict:
-        """A delayed reply has no request ID. Never retry an uncertain poll."""
+    def _read_status(self, timeout: float = STATUS_READ_BUDGET, *, telemetry: bool = False) -> dict:
         try:
-            response = self._gantry.execute("?", timeout=min(timeout, STATUS_READ_BUDGET))
+            timeout = min(timeout, STATUS_READ_BUDGET)
+            previous = self._last_status
+            position = previous.get("MPos")
+            if (telemetry and previous.get("state_full") == "Idle" and not previous.get("Pn")
+                    and previous.get("FS") == [0, 0] and isinstance(position, list)
+                    and len(position) == 3 and all(map(isfinite, position))):
+                response = self._gantry.poll_idle_status(position, timeout)
+            else:
+                response = self._gantry.execute("?", timeout=timeout)
             if not re.fullmatch(r"<[^<>]+>", response):
                 raise RuntimeError(f"Invalid GRBL status: {response!r}")
             status = parse_status(response)
@@ -348,8 +355,8 @@ class MiniCvdQubotDriver:
                         and time.monotonic() - sampled <= STREAM_PAIR_WINDOW):
                     return status
             try:
-                status = self.get_status()
-            except (SerialException, TimeoutError):
+                status = self._read_status(telemetry=True)
+            except (SerialException, TimeoutError, RuntimeError, ValueError):
                 return self._last_status.copy()
             if status.get("state") in {"Idle", "Alarm"}:
                 self._stream_pair = (stream, time.monotonic(), self._gantry.write_sequence, status)

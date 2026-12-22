@@ -102,6 +102,88 @@ def test_status_timeout_cannot_accept_delayed_idle_on_retry():
     assert gantry.recovery_reason
 
 
+@pytest.mark.parametrize("late_report", [b"", b"<Idle|MPos:99,0,0|FS:0,0>"])
+def test_idle_telemetry_resynchronizes_only_after_tagged_parser_reply(late_report):
+    from serial import SerialTimeoutException
+    from driver import MiniCvdQubotDriver
+    import threading
+
+    idle = b"<Idle|MPos:1,2,3|FS:0,0>"
+
+    class Port(MemoryPort):
+        def write(self, data):
+            if self.writes == [b"?"] and data == b"?":
+                self.writes.append(data)
+                raise SerialTimeoutException("Write timeout")
+            if data == b"$G\r":
+                if late_report:
+                    self.replies.append(late_report)
+                self.replies.extend([b"[GC:G0 G54 G17 G21 G90]\r\n", b"ok\r\n"])
+            elif data == b"?":
+                self.replies.append(idle)
+            return super().write(data)
+
+    port = Port()
+    driver = MiniCvdQubotDriver.__new__(MiniCvdQubotDriver)
+    driver._gantry = transport(port)
+    driver._lock = threading.RLock()
+    driver._homed = True
+    driver._stream_pair = None
+    driver._last_status = {}
+    for _ in range(3):
+        assert driver.status_stream()["MPos"] == [1, 2, 3]
+    assert port.writes == [b"?", b"?", b"$G\r", b"?", b"?"]
+    assert driver._homed and not driver._gantry.recovery_reason
+
+
+@pytest.mark.parametrize(("marker", "report"), [
+    (b"", b""), (b"ok\r\n", b""), (b"[GC:G0]\r\n", b""),
+    (b"ALARM:1\r\n[GC:G0]\r\nok\r\n", b""),
+    (b"Grbl 1.1h reset\r\n", b""),
+    (b"[GC:G0]\r\nok\r\n", b""),
+    (b"[GC:G0]\r\nok\r\n", b"<Idle|MPos:9,0,0|FS:0,0>"),
+    (b"[GC:G0]\r\nok\r\n", b"<Run|MPos:0,0,0|FS:0,0>"),
+    (b"[GC:G0]\r\nok\r\n", b"<Idle|MPos:0,0,0|FS:0,0|Pn:X>"),
+])
+def test_failed_idle_poll_recovery_blocks_later_commands(marker, report):
+    from serial import SerialTimeoutException
+
+    class Port(MemoryPort):
+        def write(self, data):
+            if not self.writes:
+                self.writes.append(data)
+                raise SerialTimeoutException("Write timeout")
+            reply = marker if data == b"$G\r" else report
+            if reply:
+                self.replies.append(reply)
+            return super().write(data)
+
+    port = Port()
+    gantry = transport(port)
+    with pytest.raises(SerialException):
+        gantry.poll_idle_status([0, 0, 0], timeout=0.1)
+    assert port.writes == ([b"?", b"$G\r", b"?"] if marker == b"[GC:G0]\r\nok\r\n" else [b"?", b"$G\r"])
+    with pytest.raises(SerialException, match="recovery required"):
+        gantry.execute("G0 X10")
+
+
+def test_idle_poll_persistent_write_timeout_is_bounded():
+    from serial import SerialTimeoutException
+
+    class Port(MemoryPort):
+        def write(self, data):
+            self.writes.append(data)
+            raise SerialTimeoutException("Write timeout")
+
+    port = Port()
+    gantry = transport(port)
+    with pytest.raises(SerialTimeoutException, match="Write timeout"):
+        gantry.poll_idle_status([0, 0, 0], timeout=0.1)
+    with pytest.raises(SerialException, match="recovery required"):
+        gantry.poll_idle_status([0, 0, 0], timeout=0.1)
+    assert port.writes == [b"?", b"$G\r"]
+
+
 def test_pending_stale_status_is_not_a_fresh_poll_reply():
     port = MemoryPort()
     port.chunks.append(b"<Idle|MPos:99,0,0>")
@@ -482,6 +564,7 @@ def test_stream_pair_and_restart_history(first):
     driver._gantry = transport(port)
     driver._homed = True
     driver._stream_pair = None
+    driver._last_status = {}
     streams = {"status": driver.status_stream, "position": driver.position_stream}
     assert streams.pop(first)()
     assert streams.popitem()[1]()

@@ -34,11 +34,13 @@ The Dobot parameter is `z_safe`. Use `z_safe=40` for every Dobot move, including
 ## Mini-CVD synthesis
 
 1. Confirm `health`, `zoneA`, and that 20 sccm is within 2% through 100% of the `mfc2` full scale. The deployed `mfc2` full scale is 200 sccm.
-2. `open_valve(channel="mfc2")`, `set_flow_rate(channel="mfc2", target_flow_rate=20)`, and confirm `get_gas_flow_rates`.
-3. `set_zone_temperature(zone="zoneA", steps=[{"targetTemperature": 25, "rampTime": 1}, {"targetTemperature": 50, "rampTime": 1}, {"targetTemperature": 50, "rampTime": 1}])`. This demo call programs and starts heating. Monitor `get_heating_status(zone="zoneA")` and `get_zone_temperatures`.
-4. `stop_heating(zone="zoneA")` after the profile finishes. Continue when `get_zone_status(zone="zoneA")` reports `actualTemperature` at or below 30 °C.
-5. `set_flow_rate(channel="mfc2", target_flow_rate=0)`, `close_valve(channel="mfc2")`, and confirm `get_channel_status(channel="mfc2")`.
-6. Move `mini-cvd-loader` with `mini-cvd-loader.go_to_configured_position(slot="Home", axis="Z")` and confirm pickup clearance.
+2. Call `mini-cvd-reactor.start_experiment_recording()` before opening the valve.
+3. `open_valve(channel="mfc2")`, `set_flow_rate(channel="mfc2", target_flow_rate=20)`, and confirm `get_gas_flow_rates`.
+4. `set_zone_temperature(zone="zoneA", steps=[{"targetTemperature": 25, "rampTime": 1}, {"targetTemperature": 50, "rampTime": 1}, {"targetTemperature": 50, "rampTime": 1}])`. This demo call programs and starts heating. Monitor `get_heating_status(zone="zoneA")` and `get_zone_temperatures`.
+5. `stop_heating(zone="zoneA")` after the profile finishes. Continue when `get_zone_status(zone="zoneA")` reports `actualTemperature` at or below 30 °C.
+6. `set_flow_rate(channel="mfc2", target_flow_rate=0)`, `close_valve(channel="mfc2")`, and confirm `get_channel_status(channel="mfc2")`.
+7. Move `mini-cvd-loader` with `mini-cvd-loader.go_to_configured_position(slot="Home", axis="Z")` and confirm pickup clearance.
+8. Call `mini-cvd-reactor.export_experiment_results()` and report both `plot_file` and `csv_file` paths.
 
 ## Transfer from CVD to the PL stage
 

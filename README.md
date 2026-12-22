@@ -6,7 +6,14 @@ PUDA edge services that connect to the supplied hardware layers directly.
 SiLA servers, generated gRPC code, SiLA certificates, and SiLA discovery are
 not runtime dependencies.
 
-> **Current status, 2 December 2026 (SGT).** NATS, InfluxDB, PUDA Logger,
+> **21 December 2026 (SGT).** The Dobot reconnected at `192.109.209.110`. Precursor loading, synthesis, reactor data export and transfer to PL/A1 completed. The operator confirmed the sample was seated on the PL stage. [Deployment changes, run IDs and open issues](deployment/records/2026-12-21-edge-deployment.md)
+
+> **16 December 2026 (MYT).** The [December 16 verification](deployment/records/2026-12-16-edge-deployment.md)
+> covers the Qubot refactor on disk and the older running process. The
+> [December 15 deployment record](deployment/records/2026-12-15-edge-deployment.md)
+> covers the Dobot shutdown and reactor flow incidents as recorded that day.
+
+> **Infrastructure snapshot, 2 December 2026 (SGT).** NATS, InfluxDB, PUDA Logger,
 > and Grafana are running on `ifim-linux`. The Hermes gateway has the Hermes
 > logger enabled. The combined IFIM dashboard shows equipment telemetry,
 > commands, and Hermes activity. Live Mini CVD telemetry and Hermes CLI and
@@ -22,8 +29,8 @@ not runtime dependencies.
 | PC 102 - Mini CVD | `mini_cvd_force_sensor` | Left Modbus RTU sensor COM7 and right sensor COM3 |
 | PC 102 - Mini CVD | `mini-cvd-qubot` | GRBL COM4 and rLine end effector COM8 |
 | PC 102 - Mini CVD | `mini-cvd-dispenser` | Five-byte serial protocol on COM10 |
-| PC 101 - Dobot / PL (`192.109.209.101`) | `dobot-mg400` | Robot `192.109.209.8`, TCP 29999/30003/30004 |
-| PC 101 - Dobot / PL | `photoluminescence` | Thorlabs, AvaSpec, Actuonix, USB, and serial APIs |
+| PC 102 - `ifim-silaserver` | `dobot-mg400` | Robot `192.109.209.110`, TCP 29999/30003/30004 |
+| PL edge (discovered at `192.109.209.114` on December 21) | `photoluminescence` | Thorlabs, AvaSpec, Actuonix, USB, and serial APIs |
 
 The four Dobot XML definitions are feature groups for one robot. The six
 photoluminescence XML definitions are feature groups for one integrated PL
@@ -210,9 +217,9 @@ command-specific behavior. Additional safeguards include:
 ## Readiness gates
 
 A package passing tests is not evidence that its controller or mechanism is
-ready. Record each layer independently:
+ready. The table below preserves the initial commissioning assessment. See the dated records for subsequent checks.
 
-| Gate | Required evidence | Current state |
+| Gate | Required evidence | Initial state |
 | --- | --- | --- |
 | System model | Host, machine ID, transport, owner, hazards | `PASS` |
 | Host | Tool versions, permissions, disk, clock, device drivers | `BLOCKED` - target hosts unavailable |
@@ -224,7 +231,7 @@ ready. Record each layer independently:
 | Machine | Authorized command plus independent verification | `NOT_STARTED` |
 | Labware | Dated frames, tolerances, and verifier | `NOT_STARTED` |
 
-Update the [deployment record](deployment/records/2026-12-03-edge-deployment.md)
+Update the [dated deployment records](deployment/records/)
 as evidence is collected. Do not mark the deployment complete until every
 applicable gate passes.
 
@@ -278,4 +285,7 @@ known.
 - [PUDA Python edge template](https://github.com/PUDAP/edge-python-template)
 - [Machine integration map](docs/machine-integration-map.md)
 - [Edge file architecture](docs/edge-file-architecture.md)
+- [December 21 deployment, synthesis, and transfer to PL](deployment/records/2026-12-21-edge-deployment.md)
+- [December 16 edge verification and Qubot refactor](deployment/records/2026-12-16-edge-deployment.md)
+- [December 15 edge deployment and incidents](deployment/records/2026-12-15-edge-deployment.md)
 - [December 3 edge deployment record](deployment/records/2026-12-03-edge-deployment.md)

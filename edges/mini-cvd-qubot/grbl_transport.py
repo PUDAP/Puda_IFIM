@@ -245,6 +245,39 @@ class MiniCvdGantry(GrblHALController):
             self._command, self._deadline = command, deadline
             return super().execute(command, value, timeout)
 
+    def poll_idle_status(self, previous_position: list[float], timeout: float) -> str:
+        """Resynchronize an uncertain background status write once, within the poll deadline."""
+        with self._transaction(timeout) as deadline:
+            self._command, self._deadline = "?", deadline
+            try:
+                self._write_bytes(b"?", deadline=deadline)
+            except _WriteNotStarted:
+                raise
+            except SerialTimeoutException as exc:
+                self._logger.warning("Idle GRBL status write on %s failed (%s). Checking parser state.",
+                                     self.port_name, exc)
+                # GRBL services pending realtime requests before dispatching a complete
+                # line. The tagged $G response and its ok delimit any late status.
+                self._command = "$G"
+                try:
+                    self._send_command(self._build_command("$G"))
+                    marker = self._read_response(timeout)
+                    if not re.fullmatch(r"\[GC:[^\]\r\n]+\]\nok", marker):
+                        raise SerialException(f"Unexpected parser state during idle poll recovery: {marker!r}")
+                    self._command = "?"
+                    self._write_bytes(b"?", deadline=deadline)
+                    report = self._read_response(timeout)
+                except _WriteNotStarted as recovery_error:
+                    # The original status byte might already be on the wire.
+                    raise SerialException("Idle poll recovery exceeded its write budget") from recovery_error
+                status = parse_status(report)
+                if (status.get("state_full") != "Idle" or status.get("Pn")
+                        or status.get("MPos") != previous_position or status.get("FS") != [0, 0]):
+                    raise SerialException(f"Idle poll recovery could not verify the stationary gantry: {report}")
+                self._logger.info("Recovered idle GRBL telemetry on %s at %s", self.port_name, previous_position)
+                return report
+            return self._read_response(timeout)
+
     def reset_and_wait_for_banner(self) -> None:
         """Accept one firmware restart banner only after our supervised reset write."""
         with self._transaction(self._timeout) as deadline:

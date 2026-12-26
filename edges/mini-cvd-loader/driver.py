@@ -142,7 +142,7 @@ class MiniCvdLoaderDriver:
         hazards=["collision", "pinch"],
         requires="The axis must be homed and the full travel path must be clear.",
         forbidden_when="Do not move while a person is reaching into the loader workspace.",
-        confirm=True,
+        confirm=False,
     )
     def move_absolute(self, axis: str, position_mm: float, timeout: float = 60.0) -> dict:
         """Move a homed loader axis to an absolute position in millimetres."""
@@ -158,7 +158,7 @@ class MiniCvdLoaderDriver:
         hazards=["collision", "pinch"],
         requires="The axis must be homed and the resulting position must be safe.",
         forbidden_when="Do not move while a person is reaching into the loader workspace.",
-        confirm=True,
+        confirm=False,
     )
     def move_relative(self, axis: str, delta_mm: float) -> dict:
         """Move a homed loader axis by a relative distance in millimetres."""
@@ -173,7 +173,7 @@ class MiniCvdLoaderDriver:
         summary="Pushes a homed loader axis at a specified feedrate.",
         hazards=["collision", "pinch", "sample damage"],
         requires="Verify the target, feedrate, and full travel path.",
-        confirm=True,
+        confirm=False,
     )
     def push_controlled(self, axis: str, position_mm: float, feedrate: float) -> str:
         with self._operation():
@@ -188,7 +188,7 @@ class MiniCvdLoaderDriver:
         summary="Moves a homed loader axis while monitoring its local force sensor.",
         hazards=["collision", "pinch", "sample damage"],
         requires="Verify the force sensor, threshold, feedrate, and full travel path.",
-        confirm=True,
+        confirm=False,
     )
     def move_until_force(
         self, axis: str, target_position_mm: float, feedrate: float,
@@ -236,7 +236,7 @@ class MiniCvdLoaderDriver:
         hazards=["collision", "pinch"],
         requires="The axis must be homed and the taught position must match current labware.",
         forbidden_when="Do not use after labware or fixture changes without revalidation.",
-        confirm=True,
+        confirm=False,
     )
     def go_to_configured_position(self, slot: str, axis: str, timeout: float = 60.0) -> dict:
         """Move to a named Slot and physical X, Y, or Z coordinate."""

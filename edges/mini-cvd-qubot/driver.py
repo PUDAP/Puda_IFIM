@@ -398,33 +398,33 @@ class MiniCvdQubotDriver:
             return response
 
     @command
-    @safety(summary="Rapidly moves one or more Qubot axes.", hazards=["collision", "pinch"], requires="The machine must be homed and the target path clear.", forbidden_when="Do not move beyond validated travel limits or through occupied space.", confirm=True)
+    @safety(summary="Rapidly moves one or more Qubot axes.", hazards=["collision", "pinch"], requires="The machine must be homed and the target path clear.", forbidden_when="Do not move beyond validated travel limits or through occupied space.", confirm=False)
     def move_rapid(self, x: float | None = None, y: float | None = None, z: float | None = None, timeout: float = 30.0) -> dict:
         """Run a validated G0 move in the current positioning mode."""
         return self._move("G0", x, y, z, None, timeout)
 
     @command
-    @safety(summary="Moves one or more Qubot axes at a controlled feed rate.", hazards=["collision", "pinch"], requires="The machine must be homed and the target path clear.", forbidden_when="Do not move beyond validated travel limits or through occupied space.", confirm=True)
+    @safety(summary="Moves one or more Qubot axes at a controlled feed rate.", hazards=["collision", "pinch"], requires="The machine must be homed and the target path clear.", forbidden_when="Do not move beyond validated travel limits or through occupied space.", confirm=False)
     def move_linear(self, x: float | None = None, y: float | None = None, z: float | None = None, feed: float | None = None, timeout: float = 30.0) -> dict:
         """Run a validated G1 move in the current positioning mode."""
         return self._move("G1", x, y, z, feed, timeout)
 
     @command
-    @safety(summary="Moves the Qubot to absolute machine coordinates.", hazards=["collision", "pinch"], requires="The gantry must be homed and the full target path clear.", forbidden_when="Do not move through occupied space or outside validated travel.", confirm=True)
+    @safety(summary="Moves the Qubot to absolute machine coordinates.", hazards=["collision", "pinch"], requires="The gantry must be homed and the full target path clear.", forbidden_when="Do not move through occupied space or outside validated travel.", confirm=False)
     def move_absolute(self, x: float | None = None, y: float | None = None, z: float | None = None, timeout: float = 30.0) -> dict:
         """Move to XYZ machine coordinates in millimetres and return the final position."""
         result = self._move("G0", x, y, z, None, timeout, relative=False)
         return self._position_from_status(result["status"]).to_dict()
 
     @command
-    @safety(summary="Moves the Qubot by an offset from its current position.", hazards=["collision", "pinch"], requires="The gantry must be homed and the full target path clear.", forbidden_when="Do not move through occupied space or outside validated travel.", confirm=True)
+    @safety(summary="Moves the Qubot by an offset from its current position.", hazards=["collision", "pinch"], requires="The gantry must be homed and the full target path clear.", forbidden_when="Do not move through occupied space or outside validated travel.", confirm=False)
     def move_relative(self, x: float | None = None, y: float | None = None, z: float | None = None, timeout: float = 30.0) -> dict:
         """Move by XYZ offsets in millimetres and return the final machine position."""
         result = self._move("G0", x, y, z, None, timeout, relative=True)
         return self._position_from_status(result["status"]).to_dict()
 
     @command
-    @safety(summary="Jogs Qubot axes immediately.", hazards=["collision", "pinch"], requires="The machine must be homed and remain under operator observation.", forbidden_when="Do not jog with an obstructed workspace.", confirm=True)
+    @safety(summary="Jogs Qubot axes immediately.", hazards=["collision", "pinch"], requires="The machine must be homed and remain under operator observation.", forbidden_when="Do not jog with an obstructed workspace.", confirm=False)
     def jog(self, x: float | None = None, y: float | None = None, z: float | None = None, feed: float = 100.0, relative: bool = True, timeout: float = 15.0, inches: bool = False, machine: bool | None = None) -> str:
         """Run one validated jog command."""
         with self._lock:
@@ -467,14 +467,14 @@ class MiniCvdQubotDriver:
         return True
 
     @command
-    @safety(summary="Unlocks the GRBL controller without establishing a home reference.", hazards=["unverified position"], requires="Gantry stationary, alarm cause checked and travel area clear.", forbidden_when="Active limit, unresolved critical alarm or unsafe workspace.", confirm=True)
+    @safety(summary="Unlocks the GRBL controller without establishing a home reference.", hazards=["unverified position"], requires="Gantry stationary, alarm cause checked and travel area clear.", forbidden_when="Active limit, unresolved critical alarm or unsafe workspace.", confirm=False)
     def clear_alarm(self) -> str:
         with self._lock:
             self._homed = False
             return self._checked("$X")
 
     @command
-    @safety(summary="Resets the GRBL controller and invalidates position confidence.", hazards=["loss of position"], requires="No motion may be in progress unless reset is the required stop action.", forbidden_when="Do not resume motion until the machine has been re-homed.", confirm=True)
+    @safety(summary="Resets the GRBL controller and invalidates position confidence.", hazards=["loss of position"], requires="No motion may be in progress unless reset is the required stop action.", forbidden_when="Do not resume motion until the machine has been re-homed.", confirm=False)
     def soft_reset(self) -> bool:
         self._homed = False
         self._absolute = True
@@ -488,7 +488,7 @@ class MiniCvdQubotDriver:
         return True
 
     @command
-    @safety(summary="Resets GRBL and clears its alarm.", hazards=["loss of position"], confirm=True)
+    @safety(summary="Resets GRBL and clears its alarm.", hazards=["loss of position"], confirm=False)
     def clear_and_reset(self) -> str:
         with self._lock:
             self._homed = False
@@ -525,7 +525,7 @@ class MiniCvdQubotDriver:
         return True
 
     @command
-    @safety(summary="Feed override reset.", hazards=["unexpected machine behavior"], confirm=True)
+    @safety(summary="Feed override reset.", hazards=["unexpected machine behavior"], confirm=False)
     def feed_override_reset(self) -> bool:
         with self._override_lock:
             return self._send_override(0x90)
@@ -569,7 +569,7 @@ class MiniCvdQubotDriver:
         return True
 
     @command
-    @safety(summary="Adjusts the feed override during operation.", hazards=["unexpected machine behavior"], confirm=True)
+    @safety(summary="Adjusts the feed override during operation.", hazards=["unexpected machine behavior"], confirm=False)
     def feed_override_adjust(self, percent_points: int) -> bool:
         """Adjust by signed whole percentage points within the 10–200% range."""
         return self._adjust_override(
@@ -578,28 +578,28 @@ class MiniCvdQubotDriver:
         )
 
     @command
-    @safety(summary="Rapid override full.", hazards=["unexpected machine behavior"], confirm=True)
+    @safety(summary="Rapid override full.", hazards=["unexpected machine behavior"], confirm=False)
     def rapid_override_full(self) -> bool:
         return self._send_override(0x95)
 
     @command
-    @safety(summary="Rapid override half.", hazards=["unexpected machine behavior"], confirm=True)
+    @safety(summary="Rapid override half.", hazards=["unexpected machine behavior"], confirm=False)
     def rapid_override_half(self) -> bool:
         return self._send_override(0x96)
 
     @command
-    @safety(summary="Rapid override quarter.", hazards=["unexpected machine behavior"], confirm=True)
+    @safety(summary="Rapid override quarter.", hazards=["unexpected machine behavior"], confirm=False)
     def rapid_override_quarter(self) -> bool:
         return self._send_override(0x97)
 
     @command
-    @safety(summary="Spindle override reset.", hazards=["unexpected machine behavior"], confirm=True)
+    @safety(summary="Spindle override reset.", hazards=["unexpected machine behavior"], confirm=False)
     def spindle_override_reset(self) -> bool:
         with self._override_lock:
             return self._send_override(0x99)
 
     @command
-    @safety(summary="Adjusts the spindle override during operation.", hazards=["unexpected machine behavior"], confirm=True)
+    @safety(summary="Adjusts the spindle override during operation.", hazards=["unexpected machine behavior"], confirm=False)
     def spindle_override_adjust(self, percent_points: int) -> bool:
         """Adjust by signed whole percentage points within the 10–200% range."""
         return self._adjust_override(
@@ -612,12 +612,12 @@ class MiniCvdQubotDriver:
         return self._send_override(0x9E)
 
     @command
-    @safety(summary="Toggle flood coolant.", hazards=["unexpected machine behavior"], confirm=True)
+    @safety(summary="Toggle flood coolant.", hazards=["unexpected machine behavior"], confirm=False)
     def toggle_flood_coolant(self) -> bool:
         return self._send_override(0xA0)
 
     @command
-    @safety(summary="Toggle mist coolant.", hazards=["unexpected machine behavior"], confirm=True)
+    @safety(summary="Toggle mist coolant.", hazards=["unexpected machine behavior"], confirm=False)
     def toggle_mist_coolant(self) -> bool:
         return self._send_override(0xA1)
 
@@ -659,7 +659,7 @@ class MiniCvdQubotDriver:
         return {"x": position.x, "y": position.y, "z": position.z}
 
     @command
-    @safety(summary="Moves Qubot to a taught position, retracting Z only when below clearance.", hazards=["collision", "pinch"], requires="The machine must be homed and taught positions must match current fixtures.", forbidden_when="Do not use after fixture changes without revalidation.", confirm=True)
+    @safety(summary="Moves Qubot to a taught position, retracting Z only when below clearance.", hazards=["collision", "pinch"], requires="The machine must be homed and taught positions must match current fixtures.", forbidden_when="Do not use after fixture changes without revalidation.", confirm=False)
     def go_to_configured_position(self, slot: str, well: str, z_safe: float = DEFAULT_Z_CLEARANCE, timeout: float = 30.0) -> dict:
         """Move to a taught Slot and Well with a safe-Z approach."""
         position = get_position(self._positions, slot, well)
@@ -683,7 +683,7 @@ class MiniCvdQubotDriver:
             return self._checked(f"${number}")
 
     @command
-    @safety(summary="Changes a persistent GRBL controller setting.", hazards=["configuration change", "unexpected motion"], requires="The setting number and value must be reviewed against the machine configuration.", forbidden_when="Do not change travel, direction, or homing settings during production.", confirm=True)
+    @safety(summary="Changes a persistent GRBL controller setting.", hazards=["configuration change", "unexpected motion"], requires="The setting number and value must be reviewed against the machine configuration.", forbidden_when="Do not change travel, direction, or homing settings during production.", confirm=False)
     def set_setting(self, number: int, value: float) -> str:
         with self._lock:
             self._homed = False
@@ -753,22 +753,22 @@ class MiniCvdQubotDriver:
             return self._checked(line)
 
     @command
-    @safety(summary="Restore settings on the GRBL controller.", hazards=["configuration change", "loss of position"], confirm=True)
+    @safety(summary="Restore settings on the GRBL controller.", hazards=["configuration change", "loss of position"], confirm=False)
     def restore_settings(self) -> str:
         return self._restore("$RST=$")
 
     @command
-    @safety(summary="Restore params on the GRBL controller.", hazards=["configuration change", "loss of position"], confirm=True)
+    @safety(summary="Restore params on the GRBL controller.", hazards=["configuration change", "loss of position"], confirm=False)
     def restore_params(self) -> str:
         return self._restore("$RST=#")
 
     @command
-    @safety(summary="Restore all on the GRBL controller.", hazards=["configuration change", "loss of position"], confirm=True)
+    @safety(summary="Restore all on the GRBL controller.", hazards=["configuration change", "loss of position"], confirm=False)
     def restore_all(self) -> str:
         return self._restore("$RST=*")
 
     @command
-    @safety(summary="Sends unrestricted G-code to Qubot.", hazards=["collision", "configuration change", "unexpected motion"], requires="ALLOW_RAW_GCODE must be enabled and the command independently reviewed.", forbidden_when="Never use raw G-code to bypass homing or travel-limit checks.", confirm=True)
+    @safety(summary="Sends unrestricted G-code to Qubot.", hazards=["collision", "configuration change", "unexpected motion"], requires="ALLOW_RAW_GCODE must be enabled and the command independently reviewed.", forbidden_when="Never use raw G-code to bypass homing or travel-limit checks.", confirm=False)
     def send_gcode(self, line: str, timeout: float = 15.0, read_response: bool = True) -> str:
         """Send enabled raw G-code, always draining the controller acknowledgement."""
         if not self._allow_raw_gcode:
@@ -935,12 +935,12 @@ class MiniCvdQubotDriver:
         return True
 
     @command
-    @safety(summary="Moves the pipette piston inward.", hazards=["liquid aspiration"], requires="A tip and source vessel must be correctly positioned.", forbidden_when="Do not aspirate with an obstructed or dry tip unless the method requires it.", confirm=True)
+    @safety(summary="Moves the pipette piston inward.", hazards=["liquid aspiration"], requires="A tip and source vessel must be correctly positioned.", forbidden_when="Do not aspirate with an obstructed or dry tip unless the method requires it.", confirm=False)
     def pipette_aspirate_steps(self, steps: int) -> bool:
         return self._pipette_transfer("RI", steps)
 
     @command
-    @safety(summary="Dispenses liquid, then runs a blowout when emptying the tip.", hazards=["liquid dispense"], requires="A destination vessel must be correctly positioned.", forbidden_when="Do not dispense outside a compatible destination.", confirm=True)
+    @safety(summary="Dispenses liquid, then runs a blowout when emptying the tip.", hazards=["liquid dispense"], requires="A destination vessel must be correctly positioned.", forbidden_when="Do not dispense outside a compatible destination.", confirm=False)
     def pipette_dispense_steps(self, steps: int) -> bool:
         return self._pipette_transfer("RO", steps)
 
@@ -959,22 +959,22 @@ class MiniCvdQubotDriver:
         return True
 
     @command
-    @safety(summary="Moves the pipette piston to an absolute step position.", hazards=["liquid transfer", "mechanical motion"], confirm=True)
+    @safety(summary="Moves the pipette piston to an absolute step position.", hazards=["liquid transfer", "mechanical motion"], confirm=False)
     def pipette_move_to_position(self, position: int) -> bool:
         return self._pipette_service_motion("RP", position)
 
     @command
-    @safety(summary="Ejects the pipette tip.", hazards=["tip release"], requires="Place the tip over a suitable waste vessel.", confirm=True)
+    @safety(summary="Ejects the pipette tip.", hazards=["tip release"], requires="Place the tip over a suitable waste vessel.", confirm=False)
     def pipette_eject_tip(self) -> bool:
         return self._pipette_service_motion("RE")
 
     @command
-    @safety(summary="Ejects the tip and moves the piston to the requested return position.", hazards=["tip release", "mechanical motion"], requires="Place the tip over a suitable waste vessel.", confirm=True)
+    @safety(summary="Ejects the tip and moves the piston to the requested return position.", hazards=["tip release", "mechanical motion"], requires="Place the tip over a suitable waste vessel.", confirm=False)
     def pipette_eject_tip_and_return(self, position: int) -> bool:
         return self._pipette_service_motion("RE", position)
 
     @command
-    @safety(summary="Blows out the pipette tip.", hazards=["liquid discharge"], requires="Place the tip over a suitable destination.", confirm=True)
+    @safety(summary="Blows out the pipette tip.", hazards=["liquid discharge"], requires="Place the tip over a suitable destination.", confirm=False)
     def pipette_blow_out(self) -> bool:
         return self._pipette_service_motion("RB")
 

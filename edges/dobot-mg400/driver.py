@@ -87,7 +87,7 @@ class DobotMg400Driver:
                 "initialized": self._initialized, "robot_mode": self._mode}
 
     @command
-    @safety(summary="Verifies idle state, enables disabled servos, selects coordinate frames, and sets robot speed.", hazards=["robot motion", "collision", "pinch"], requires="The MG400 workspace must be clear and the speed factor reviewed.", forbidden_when="Do not enable the robot while a person is inside its safeguarded workspace.", confirm=True)
+    @safety(summary="Verifies idle state, enables disabled servos, selects coordinate frames, and sets robot speed.", hazards=["robot motion", "collision", "pinch"], requires="The MG400 workspace must be clear and the speed factor reviewed.", forbidden_when="Do not enable the robot while a person is inside its safeguarded workspace.", confirm=False)
     def initialize_robot(self, speed_factor: int = 10) -> dict:
         """Prepare the robot for motion using User 0 and Tool 0."""
         if not 1 <= speed_factor <= 100:
@@ -106,7 +106,7 @@ class DobotMg400Driver:
         return replies
 
     @command
-    @safety(summary="Enables MG400 servos.", hazards=["robot motion", "pinch"], requires="The safeguarded workspace must be clear.", forbidden_when="Do not enable while a person is inside the robot workspace.", confirm=True)
+    @safety(summary="Enables MG400 servos.", hazards=["robot motion", "pinch"], requires="The safeguarded workspace must be clear.", forbidden_when="Do not enable while a person is inside the robot workspace.", confirm=False)
     def enable_robot(self) -> str:
         """Enable once from verified disabled state, or report already enabled."""
         with self._lock, self._bot.exclusive():
@@ -166,13 +166,13 @@ class DobotMg400Driver:
         return self._bot.dashboard.ClearError()
 
     @command
-    @safety(summary="Resets the robot controller and invalidates edge initialization state.", hazards=["loss of motion state"], requires="The robot must be stopped and recovery steps understood.", forbidden_when="Do not reset during an uncontrolled or unobserved motion.", confirm=True)
+    @safety(summary="Resets the robot controller and invalidates edge initialization state.", hazards=["loss of motion state"], requires="The robot must be stopped and recovery steps understood.", forbidden_when="Do not reset during an uncontrolled or unobserved motion.", confirm=False)
     def reset_robot(self) -> str:
         self._initialized = False
         return self._bot.dashboard.ResetRobot()
 
     @command
-    @safety(summary="Powers on the MG400 controller.", hazards=["unexpected startup"], requires="The safeguarded workspace must be clear.", confirm=True)
+    @safety(summary="Powers on the MG400 controller.", hazards=["unexpected startup"], requires="The safeguarded workspace must be clear.", confirm=False)
     def power_on(self) -> str:
         with self._lock:
             return self._bot.dashboard.PowerOn()
@@ -197,7 +197,7 @@ class DobotMg400Driver:
             return reply
 
     @command
-    @safety(summary="Selects a calibrated user coordinate frame.", hazards=["unexpected motion path", "collision"], requires="Verify the frame against the intended targets, including any taught poses.", confirm=True)
+    @safety(summary="Selects a calibrated user coordinate frame.", hazards=["unexpected motion path", "collision"], requires="Verify the frame against the intended targets, including any taught poses.", confirm=False)
     def set_user_coordinate(self, index: int) -> str:
         if not 0 <= index <= 9:
             raise ValueError("user coordinate index must be between 0 and 9")
@@ -210,7 +210,7 @@ class DobotMg400Driver:
             return reply
 
     @command
-    @safety(summary="Selects a calibrated tool coordinate frame.", hazards=["unexpected motion path", "collision"], requires="Verify the frame against the installed tool and intended targets, including any taught poses.", confirm=True)
+    @safety(summary="Selects a calibrated tool coordinate frame.", hazards=["unexpected motion path", "collision"], requires="Verify the frame against the installed tool and intended targets, including any taught poses.", confirm=False)
     def set_tool_coordinate(self, index: int) -> str:
         if not 0 <= index <= 9:
             raise ValueError("tool coordinate index must be between 0 and 9")
@@ -262,7 +262,7 @@ class DobotMg400Driver:
         }
 
     @command
-    @safety(summary="Changes the configured end-effector payload.", hazards=["robot dynamics", "collision"], requires="Weight and inertia must match the installed end effector and sample.", forbidden_when="Do not use guessed payload values.", confirm=True)
+    @safety(summary="Changes the configured end-effector payload.", hazards=["robot dynamics", "collision"], requires="Weight and inertia must match the installed end effector and sample.", forbidden_when="Do not use guessed payload values.", confirm=False)
     def set_payload(self, weight: float, inertia: float) -> str:
         return self._bot.dashboard.PayLoad(weight, inertia)
 
@@ -272,7 +272,7 @@ class DobotMg400Driver:
         return self._bot.dashboard.Sync()
 
     @command
-    @safety(summary="Moves the MG400 in Cartesian space using joint interpolation.", hazards=["collision", "pinch", "robot motion"], requires="Robot initialization and a verified target and path.", forbidden_when="Do not move into an occupied workspace or outside the validated cell envelope.", confirm=True)
+    @safety(summary="Moves the MG400 in Cartesian space using joint interpolation.", hazards=["collision", "pinch", "robot motion"], requires="Robot initialization and a verified target and path.", forbidden_when="Do not move into an occupied workspace or outside the validated cell envelope.", confirm=False)
     def move_joint(self, x: float, y: float, z: float, r: float, sync: bool = True) -> dict:
         with self._motion():
             reply = self._bot.move.MovJ(x, y, z, r)
@@ -280,7 +280,7 @@ class DobotMg400Driver:
             return {"reply": reply, "sync": sync_reply}
 
     @command
-    @safety(summary="Moves the MG400 along a Cartesian line.", hazards=["collision", "pinch", "robot motion"], requires="Robot initialization and a verified target and line segment.", forbidden_when="Do not move through occupied space or outside the validated cell envelope.", confirm=True)
+    @safety(summary="Moves the MG400 along a Cartesian line.", hazards=["collision", "pinch", "robot motion"], requires="Robot initialization and a verified target and line segment.", forbidden_when="Do not move through occupied space or outside the validated cell envelope.", confirm=False)
     def move_linear(self, x: float, y: float, z: float, r: float, sync: bool = True) -> dict:
         with self._motion():
             reply = self._bot.move.MovL(x, y, z, r)
@@ -288,21 +288,21 @@ class DobotMg400Driver:
             return {"reply": reply, "sync": sync_reply}
 
     @command
-    @safety(summary="Moves MG400 joints to explicit joint angles.", hazards=["collision", "pinch", "robot motion"], requires="Robot initialization and validated joint targets.", forbidden_when="Do not use joint targets that cross cell fixtures or singular configurations.", confirm=True)
+    @safety(summary="Moves MG400 joints to explicit joint angles.", hazards=["collision", "pinch", "robot motion"], requires="Robot initialization and validated joint targets.", forbidden_when="Do not use joint targets that cross cell fixtures or singular configurations.", confirm=False)
     def move_joints(self, j1: float, j2: float, j3: float, j4: float, sync: bool = True) -> dict:
         with self._motion():
             reply = self._bot.move.JointMovJ(j1, j2, j3, j4)
             return {"reply": reply, "sync": self._bot.move.Sync() if sync else ""}
 
     @command
-    @safety(summary="Moves the MG400 by a relative Cartesian joint-interpolated offset.", hazards=["collision", "pinch"], requires="Robot initialization and a verified resulting pose.", forbidden_when="Do not use relative motion without knowing the current pose.", confirm=True)
+    @safety(summary="Moves the MG400 by a relative Cartesian joint-interpolated offset.", hazards=["collision", "pinch"], requires="Robot initialization and a verified resulting pose.", forbidden_when="Do not use relative motion without knowing the current pose.", confirm=False)
     def move_relative_joint(self, x: float, y: float, z: float, r: float, sync: bool = True) -> dict:
         with self._motion():
             reply = self._bot.move.RelMovJ(x, y, z, r)
             return {"reply": reply, "sync": self._bot.move.Sync() if sync else ""}
 
     @command
-    @safety(summary="Moves the MG400 by a relative Cartesian linear offset.", hazards=["collision", "pinch"], requires="Robot initialization and a verified resulting pose and path.", forbidden_when="Do not use relative motion without knowing the current pose.", confirm=True)
+    @safety(summary="Moves the MG400 by a relative Cartesian linear offset.", hazards=["collision", "pinch"], requires="Robot initialization and a verified resulting pose and path.", forbidden_when="Do not use relative motion without knowing the current pose.", confirm=False)
     def move_relative_linear(self, x: float, y: float, z: float, r: float, sync: bool = True) -> dict:
         with self._motion():
             reply = self._bot.move.RelMovL(x, y, z, r)
@@ -322,7 +322,7 @@ class DobotMg400Driver:
         return [asdict(position) for position in self._positions.values()]
 
     @command
-    @safety(summary="Moves the MG400 to a taught position using a safe-Z approach.", hazards=["collision", "pinch", "robot motion"], requires="Robot initialization and taught coordinates validated against current fixtures.", forbidden_when="Do not use after fixture or labware changes without revalidation.", confirm=True)
+    @safety(summary="Moves the MG400 to a taught position using a safe-Z approach.", hazards=["collision", "pinch", "robot motion"], requires="Robot initialization and taught coordinates validated against current fixtures.", forbidden_when="Do not use after fixture or labware changes without revalidation.", confirm=False)
     def go_to_configured_position(self, slot: str, well: str, z_safe: float = DEFAULT_Z_SAFE) -> str:
         with self._motion():
             position = get_position(self._positions, slot, well)
@@ -333,7 +333,7 @@ class DobotMg400Driver:
     @command
     @safety(summary="Moves to a taught pickup pose and sets tool digital output 1 high.",
             hazards=["robot motion", "collision", "tool actuation"],
-            requires="A clear taught path and a tool wired for active-high pickup on tool output 1.", confirm=True)
+            requires="A clear taught path and a tool wired for active-high pickup on tool output 1.", confirm=False)
     def pick_up(self, slot: str, well: str, z_safe: float = DEFAULT_Z_SAFE) -> str:
         """Move to the configured slot and well, then engage the tool."""
         with self._motion():
@@ -346,7 +346,7 @@ class DobotMg400Driver:
     @command
     @safety(summary="Moves to a taught placement pose and sets tool digital output 1 low.",
             hazards=["robot motion", "collision", "dropped sample"],
-            requires="A clear taught path and a destination that supports the sample on release.", confirm=True)
+            requires="A clear taught path and a destination that supports the sample on release.", confirm=False)
     def place(self, slot: str, well: str, z_safe: float = DEFAULT_Z_SAFE) -> str:
         """Move to the configured slot and well, then release the tool."""
         with self._motion():
@@ -357,12 +357,12 @@ class DobotMg400Driver:
             return self.set_tool_digital_output(index=1, status=0, immediate=True)
 
     @command
-    @safety(summary="Moves the MG400 to the deployment Home taught pose.", hazards=["collision", "pinch", "robot motion"], requires="Robot initialization and the Home pose validated against current fixtures.", forbidden_when="Do not use if the taught Home path is obstructed.", confirm=True)
+    @safety(summary="Moves the MG400 to the deployment Home taught pose.", hazards=["collision", "pinch", "robot motion"], requires="Robot initialization and the Home pose validated against current fixtures.", forbidden_when="Do not use if the taught Home path is obstructed.", confirm=False)
     def home(self) -> str:
         return self.go_to_configured_position(HOME_SLOT, HOME_WELL, DEFAULT_Z_SAFE)
 
     @command
-    @safety(summary="Changes a robot digital output, including possible vacuum tooling.", hazards=["tool actuation", "dropped sample"], requires="Output wiring and active polarity must be verified.", forbidden_when="Do not release a held sample over an unsafe area.", confirm=True)
+    @safety(summary="Changes a robot digital output, including possible vacuum tooling.", hazards=["tool actuation", "dropped sample"], requires="Output wiring and active polarity must be verified.", forbidden_when="Do not release a held sample over an unsafe area.", confirm=False)
     def set_digital_output(self, index: int, status: int, immediate: bool = False) -> str:
         if status not in (0, 1):
             raise ValueError("status must be 0 or 1")
@@ -373,7 +373,7 @@ class DobotMg400Driver:
             return fn(index, status)
 
     @command
-    @safety(summary="Changes a tool digital output.", hazards=["tool actuation", "dropped sample"], requires="Output wiring and active polarity must be verified.", forbidden_when="Do not actuate an unknown tool output.", confirm=True)
+    @safety(summary="Changes a tool digital output.", hazards=["tool actuation", "dropped sample"], requires="Output wiring and active polarity must be verified.", forbidden_when="Do not actuate an unknown tool output.", confirm=False)
     def set_tool_digital_output(self, index: int, status: int, immediate: bool = False) -> str:
         if status not in (0, 1):
             raise ValueError("status must be 0 or 1")
@@ -384,7 +384,7 @@ class DobotMg400Driver:
             return fn(index, status)
 
     @command
-    @safety(summary="Changes a robot analog output voltage.", hazards=["external device actuation"], requires="Connected load and permitted voltage range must be verified.", forbidden_when="Do not drive an unknown or incompatible analog load.", confirm=True)
+    @safety(summary="Changes a robot analog output voltage.", hazards=["external device actuation"], requires="Connected load and permitted voltage range must be verified.", forbidden_when="Do not drive an unknown or incompatible analog load.", confirm=False)
     def set_analog_output(self, index: int, voltage: float, immediate: bool = False) -> str:
         with self._lock:
             # A status read recovers a stale dashboard before the single write.

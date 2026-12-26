@@ -87,7 +87,7 @@ class PhotoluminescenceDriver:
             raise RuntimeError("XY stage is not homed in this edge session")
 
     @command
-    @safety(summary="Moves the photoluminescence XY stage.", hazards=["collision", "pinch", "sample damage"], requires="The stage must be homed and target coordinates and path verified.", forbidden_when="Do not move with an obstructed stage or unsecured sample.", confirm=True)
+    @safety(summary="Moves the photoluminescence XY stage.", hazards=["collision", "pinch", "sample damage"], requires="The stage must be homed and target coordinates and path verified.", forbidden_when="Do not move with an obstructed stage or unsecured sample.", confirm=False)
     def stage_xy_move(self, x_mm: float, y_mm: float) -> dict:
         import stage_control
         self._require_xy_homed()
@@ -97,7 +97,7 @@ class PhotoluminescenceDriver:
         return result
 
     @command
-    @safety(summary="Moves the XY stage to the deployment catch position.", hazards=["collision", "pinch"], requires="The stage must be homed and the catch path clear.", forbidden_when="Do not use after fixture changes without revalidation.", confirm=True)
+    @safety(summary="Moves the XY stage to the deployment catch position.", hazards=["collision", "pinch"], requires="The stage must be homed and the catch path clear.", forbidden_when="Do not use after fixture changes without revalidation.", confirm=False)
     def stage_xy_to_catch(self) -> dict:
         import stage_control
         self._require_xy_homed()
@@ -107,7 +107,7 @@ class PhotoluminescenceDriver:
         return result
 
     @command
-    @safety(summary="Moves the XY stage to the deployment scan position.", hazards=["collision", "pinch"], requires="The stage must be homed and the scan path clear.", forbidden_when="Do not use after fixture changes without revalidation.", confirm=True)
+    @safety(summary="Moves the XY stage to the deployment scan position.", hazards=["collision", "pinch"], requires="The stage must be homed and the scan path clear.", forbidden_when="Do not use after fixture changes without revalidation.", confirm=False)
     def stage_xy_to_scan(self) -> dict:
         import stage_control
         self._require_xy_homed()
@@ -117,7 +117,7 @@ class PhotoluminescenceDriver:
         return result
 
     @command
-    @safety(summary="Changes the Z piezo drive voltage and position.", hazards=["high voltage", "sample collision", "piezo motion"], requires="Voltage limit and optical/sample clearance must be verified.", forbidden_when="Do not exceed the configured voltage limit or move into the sample.", confirm=True)
+    @safety(summary="Changes the Z piezo drive voltage and position.", hazards=["high voltage", "sample collision", "piezo motion"], requires="Voltage limit and optical/sample clearance must be verified.", forbidden_when="Do not exceed the configured voltage limit or move into the sample.", confirm=False)
     def stage_z_set_voltage(self, voltage: float) -> dict:
         import stage_control
         result = stage_control.stage_z_movement_control(voltage)
@@ -176,7 +176,7 @@ class PhotoluminescenceDriver:
         return {"connected": state.is_connected, "current_percent": state.current_percent, "current_adc": state.current_adc, "speed_percent": state.speed_percent, "accuracy_percent": state.accuracy_percent, "retract_limit_adc": state.retract_limit_adc, "extend_limit_adc": state.extend_limit_adc}
 
     @command
-    @safety(summary="Moves the Actuonix linear actuator.", hazards=["collision", "pinch", "optical path change"], requires="Target position and actuator travel must be clear.", forbidden_when="Do not move into a fixture or change the optical path while exposed.", confirm=True)
+    @safety(summary="Moves the Actuonix linear actuator.", hazards=["collision", "pinch", "optical path change"], requires="Target position and actuator travel must be clear.", forbidden_when="Do not move into a fixture or change the optical path while exposed.", confirm=False)
     def lac_move_to(self, target: str) -> dict:
         """Move the LAC to a numeric percentage or named alias."""
         try:

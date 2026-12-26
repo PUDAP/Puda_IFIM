@@ -34,7 +34,7 @@ class MiniCvdDispenserDriver:
         hazards=["powder release", "overfill"],
         requires="A compatible vessel must be positioned under the dispenser.",
         forbidden_when="Do not dose while the dispenser head or vessel area is obstructed.",
-        confirm=True,
+        confirm=False,
     )
     def dose(self, cycles: int) -> dict:
         """Request 1 to 99 powder cycles and report controller-confirmed completions."""

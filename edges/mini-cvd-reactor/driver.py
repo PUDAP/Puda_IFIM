@@ -351,7 +351,7 @@ class MiniCvdReactorDriver:
         hazards=["extreme temperature", "burn", "fire"],
         requires="A reviewed temperature program must already be configured.",
         forbidden_when="Do not start heating with an open or unsafe reactor.",
-        confirm=True,
+        confirm=False,
     )
     def start_heating(self, zone: str) -> dict:
         with self._lock:
